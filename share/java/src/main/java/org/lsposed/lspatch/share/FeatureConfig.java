@@ -19,6 +19,10 @@ public class FeatureConfig {
     public boolean disableFlagSecure;
     public boolean hideRootFiles;
     public boolean maskProcMaps;
+    public boolean antiDebug;
+    public boolean hideVpn;
+    public boolean hideWifiScan;
+    public boolean spoofInstaller;
 
     // --- Identity Randomizer / Spoofer ---
     public boolean identitySpoofEnabled;
@@ -61,6 +65,13 @@ public class FeatureConfig {
     // WebView / User-Agent
     public String userAgent;
 
+    // GPU / Environment
+    public String gpuRenderer;
+    public String gpuVendor;
+    public String timezone;
+    public String locale;
+    public int batteryLevel;
+
     public FeatureConfig() {}
 
     public FeatureConfig copy() {
@@ -72,6 +83,10 @@ public class FeatureConfig {
         c.disableFlagSecure = disableFlagSecure;
         c.hideRootFiles = hideRootFiles;
         c.maskProcMaps = maskProcMaps;
+        c.antiDebug = antiDebug;
+        c.hideVpn = hideVpn;
+        c.hideWifiScan = hideWifiScan;
+        c.spoofInstaller = spoofInstaller;
 
         c.identitySpoofEnabled = identitySpoofEnabled;
         c.androidId = androidId;
@@ -108,6 +123,11 @@ public class FeatureConfig {
         c.countryIso = countryIso;
 
         c.userAgent = userAgent;
+        c.gpuRenderer = gpuRenderer;
+        c.gpuVendor = gpuVendor;
+        c.timezone = timezone;
+        c.locale = locale;
+        c.batteryLevel = batteryLevel;
         return c;
     }
 
@@ -118,7 +138,11 @@ public class FeatureConfig {
                 || hideDevOptions
                 || disableFlagSecure
                 || hideRootFiles
-                || maskProcMaps;
+                || maskProcMaps
+                || antiDebug
+                || hideVpn
+                || hideWifiScan
+                || spoofInstaller;
     }
 
     public boolean hasAnyBuildSpoof() {

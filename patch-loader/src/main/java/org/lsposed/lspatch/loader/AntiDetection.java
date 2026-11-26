@@ -92,6 +92,18 @@ public final class AntiDetection {
             if (fc.disableFlagSecure) {
                 hookFlagSecure();
             }
+            if (master || fc.antiDebug) {
+                hookAntiDebug();
+            }
+            if (master || fc.hideVpn) {
+                hookHideVpn();
+            }
+            if (master || fc.hideWifiScan) {
+                hookHideWifiScan();
+            }
+            if (master || fc.spoofInstaller) {
+                hookSpoofInstaller(selfPackage);
+            }
         }
     }
 
@@ -447,6 +459,91 @@ public final class AntiDetection {
             });
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook FLAG_SECURE", t);
+        }
+    }
+
+    private static void hookAntiDebug() {
+        try {
+            XposedBridge.hookAllMethods(android.os.Debug.class, "isDebuggerConnected", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(Boolean.FALSE);
+                }
+            });
+            XposedBridge.hookAllMethods(android.os.Debug.class, "waitingForDebugger", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(Boolean.FALSE);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook anti-debug", t);
+        }
+    }
+
+    private static void hookHideVpn() {
+        try {
+            XposedBridge.hookAllMethods(android.net.NetworkCapabilities.class, "hasTransport", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 1 && param.args[0] instanceof Integer) {
+                        if ((Integer) param.args[0] == android.net.NetworkCapabilities.TRANSPORT_VPN) {
+                            param.setResult(Boolean.FALSE);
+                        }
+                    }
+                }
+            });
+            XposedBridge.hookAllMethods(java.net.NetworkInterface.class, "getNetworkInterfaces", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object res = param.getResult();
+                    if (res instanceof java.util.Enumeration) {
+                        @SuppressWarnings("unchecked")
+                        java.util.Enumeration<java.net.NetworkInterface> en = (java.util.Enumeration<java.net.NetworkInterface>) res;
+                        java.util.List<java.net.NetworkInterface> filtered = new java.util.ArrayList<>();
+                        while (en.hasMoreElements()) {
+                            java.net.NetworkInterface ni = en.nextElement();
+                            String name = ni.getName();
+                            if (name != null && (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("wg"))) {
+                                continue;
+                            }
+                            filtered.add(ni);
+                        }
+                        param.setResult(java.util.Collections.enumeration(filtered));
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook VPN hiding", t);
+        }
+    }
+
+    private static void hookHideWifiScan() {
+        try {
+            XposedBridge.hookAllMethods(android.net.wifi.WifiManager.class, "getScanResults", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(new java.util.ArrayList<>());
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook WifiManager.getScanResults", t);
+        }
+    }
+
+    private static void hookSpoofInstaller(final String selfPackage) {
+        try {
+            Class<?> appPm = Class.forName("android.app.ApplicationPackageManager");
+            XposedBridge.hookAllMethods(appPm, "getInstallerPackageName", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 1 && selfPackage.equals(param.args[0])) {
+                        param.setResult("com.android.vending");
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook installer package", t);
         }
     }
 }

@@ -278,6 +278,34 @@ fun FeaturesScreen(
                             checked = current.maskProcMaps,
                             onCheckedChange = { v -> updateConfig { it.maskProcMaps = v } },
                         )
+                        ToggleRow(
+                            title = "Anti-Debug & TracerPid",
+                            subtitle = "Hide Debug.isDebuggerConnected() and mask TracerPid in /proc/self/status",
+                            icon = Icons.Rounded.Security,
+                            checked = current.antiDebug,
+                            onCheckedChange = { v -> updateConfig { it.antiDebug = v } },
+                        )
+                        ToggleRow(
+                            title = "Hide VPN & Tunnel",
+                            subtitle = "Mask TRANSPORT_VPN and tun0/ppp0 network interfaces",
+                            icon = Icons.Rounded.Wifi,
+                            checked = current.hideVpn,
+                            onCheckedChange = { v -> updateConfig { it.hideVpn = v } },
+                        )
+                        ToggleRow(
+                            title = "Hide Nearby Wi-Fi Scans",
+                            subtitle = "Return empty Wi-Fi scan results to prevent BSSID location fingerprinting",
+                            icon = Icons.Rounded.Wifi,
+                            checked = current.hideWifiScan,
+                            onCheckedChange = { v -> updateConfig { it.hideWifiScan = v } },
+                        )
+                        ToggleRow(
+                            title = "Spoof Play Store Installer",
+                            subtitle = "Report com.android.vending as installer package",
+                            icon = Icons.Rounded.Security,
+                            checked = current.spoofInstaller,
+                            onCheckedChange = { v -> updateConfig { it.spoofInstaller = v } },
+                        )
                     }
                 }
             }

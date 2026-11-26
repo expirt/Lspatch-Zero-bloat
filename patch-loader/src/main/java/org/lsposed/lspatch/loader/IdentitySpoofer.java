@@ -83,6 +83,18 @@ public final class IdentitySpoofer {
             if (FeatureConfig.nonEmpty(fc.userAgent)) {
                 hookUserAgent(fc.userAgent.trim());
             }
+            if (FeatureConfig.nonEmpty(fc.gpuRenderer) || FeatureConfig.nonEmpty(fc.gpuVendor)) {
+                hookGpu(fc);
+            }
+            if (FeatureConfig.nonEmpty(fc.timezone)) {
+                hookTimezone(fc.timezone.trim());
+            }
+            if (FeatureConfig.nonEmpty(fc.locale)) {
+                hookLocale(fc.locale.trim());
+            }
+            if (fc.batteryLevel > 0 && fc.batteryLevel <= 100) {
+                hookBattery(fc.batteryLevel);
+            }
         }
     }
 
@@ -532,6 +544,73 @@ public final class IdentitySpoofer {
             return out;
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    private static void hookGpu(final FeatureConfig fc) {
+        try {
+            XposedBridge.hookAllMethods(android.opengl.GLES20.class, "glGetString", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 1 && param.args[0] instanceof Integer) {
+                        int name = (Integer) param.args[0];
+                        if (name == android.opengl.GLES20.GL_RENDERER && FeatureConfig.nonEmpty(fc.gpuRenderer)) {
+                            param.setResult(fc.gpuRenderer.trim());
+                        } else if (name == android.opengl.GLES20.GL_VENDOR && FeatureConfig.nonEmpty(fc.gpuVendor)) {
+                            param.setResult(fc.gpuVendor.trim());
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook GPU GLES20.glGetString", t);
+        }
+    }
+
+    private static void hookTimezone(final String tzId) {
+        try {
+            final java.util.TimeZone tz = java.util.TimeZone.getTimeZone(tzId);
+            java.util.TimeZone.setDefault(tz);
+            XposedBridge.hookAllMethods(java.util.TimeZone.class, "getDefault", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(tz);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook TimeZone.getDefault", t);
+        }
+    }
+
+    private static void hookLocale(final String localeTag) {
+        try {
+            final java.util.Locale loc = java.util.Locale.forLanguageTag(localeTag);
+            java.util.Locale.setDefault(loc);
+            XposedBridge.hookAllMethods(java.util.Locale.class, "getDefault", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(loc);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook Locale.getDefault", t);
+        }
+    }
+
+    private static void hookBattery(final int level) {
+        try {
+            XposedBridge.hookAllMethods(android.os.BatteryManager.class, "getIntProperty", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 1 && param.args[0] instanceof Integer) {
+                        if ((Integer) param.args[0] == android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) {
+                            param.setResult(level);
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook BatteryManager.getIntProperty", t);
         }
     }
 }
