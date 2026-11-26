@@ -23,6 +23,7 @@ public class FeatureConfig {
     public boolean hideVpn;
     public boolean hideWifiScan;
     public boolean spoofInstaller;
+    public boolean fakeGrantPermissions;
 
     // --- Identity Randomizer / Spoofer ---
     public boolean identitySpoofEnabled;
@@ -87,6 +88,7 @@ public class FeatureConfig {
         c.hideVpn = hideVpn;
         c.hideWifiScan = hideWifiScan;
         c.spoofInstaller = spoofInstaller;
+        c.fakeGrantPermissions = fakeGrantPermissions;
 
         c.identitySpoofEnabled = identitySpoofEnabled;
         c.androidId = androidId;
@@ -142,7 +144,8 @@ public class FeatureConfig {
                 || antiDebug
                 || hideVpn
                 || hideWifiScan
-                || spoofInstaller;
+                || spoofInstaller
+                || fakeGrantPermissions;
     }
 
     public boolean hasAnyBuildSpoof() {

@@ -412,6 +412,88 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
                             beginPatch(rePatchRequestFor(app), navigator)
                         }
                     }
+                    var showProfilesDialog by remember { mutableStateOf(false) }
+                    ActionDrawerItem(
+                        icon = Icons.Rounded.SettingsBackupRestore,
+                        title = "Update APK (Backup & Re-patch)",
+                        subtitle = "Back up internal data first, then re-apply saved config & modules",
+                    ) {
+                        scope.launch {
+                            if (PatchJobHost.busy) {
+                                snackbarHost.showSnackbar(busyMessage)
+                                return@launch
+                            }
+                            if (org.lsposed.lspatch.manager.BackupManager.hasBackupDir(context)) {
+                                val res = org.lsposed.lspatch.manager.BackupManager.backupApp(
+                                    packageName = packageName,
+                                    backupName = "pre_update_${System.currentTimeMillis()}",
+                                )
+                                res.onSuccess { count ->
+                                    snackbarHost.showSnackbar("Backed up $count files before update")
+                                }
+                            }
+                            beginPatch(rePatchRequestFor(app), navigator)
+                        }
+                    }
+                    ActionDrawerItem(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Multi-Account Profiles",
+                        subtitle = "Active: ${org.lsposed.lspatch.manager.ProfileManager.getActiveProfileName(packageName)}",
+                    ) {
+                        showProfilesDialog = true
+                    }
+                    if (showProfilesDialog) {
+                        var profiles by remember { mutableStateOf(org.lsposed.lspatch.manager.ProfileManager.listProfiles(packageName)) }
+                        var newProfileName by remember { mutableStateOf("") }
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showProfilesDialog = false },
+                            title = { Text("App Profiles ($packageName)") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    profiles.forEach { p ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                if (p.isActive) "${p.name} (Active)" else p.name,
+                                                fontWeight = if (p.isActive) FontWeight.Bold else FontWeight.Normal,
+                                            )
+                                            if (!p.isActive) {
+                                                TextButton(onClick = {
+                                                    scope.launch {
+                                                        val res = org.lsposed.lspatch.manager.ProfileManager.switchProfile(packageName, p.name)
+                                                        profiles = org.lsposed.lspatch.manager.ProfileManager.listProfiles(packageName)
+                                                        showProfilesDialog = false
+                                                        snackbarHost.showSnackbar(res.getOrElse { it.message ?: "Switch failed" })
+                                                    }
+                                                }) { Text("Switch") }
+                                            }
+                                        }
+                                    }
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = newProfileName,
+                                        onValueChange = { newProfileName = it },
+                                        label = { Text("New profile name") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    if (org.lsposed.lspatch.manager.ProfileManager.createProfile(packageName, newProfileName)) {
+                                        newProfileName = ""
+                                        profiles = org.lsposed.lspatch.manager.ProfileManager.listProfiles(packageName)
+                                    }
+                                }) { Text("Create") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showProfilesDialog = false }) { Text("Close") }
+                            },
+                        )
+                    }
                     val loaderBehind =
                         config != null &&
                             !(config.useManager &&

@@ -104,6 +104,9 @@ public final class AntiDetection {
             if (master || fc.spoofInstaller) {
                 hookSpoofInstaller(selfPackage);
             }
+            if (fc.fakeGrantPermissions) {
+                hookFakeGrantPermissions();
+            }
         }
     }
 
@@ -544,6 +547,65 @@ public final class AntiDetection {
             });
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook installer package", t);
+        }
+    }
+
+    private static boolean isFakeGrantedPerm(String perm) {
+        if (perm == null) return false;
+        return perm.equals("android.permission.READ_CONTACTS")
+                || perm.equals("android.permission.WRITE_CONTACTS")
+                || perm.equals("android.permission.READ_CALL_LOG")
+                || perm.equals("android.permission.READ_SMS")
+                || perm.equals("android.permission.READ_EXTERNAL_STORAGE")
+                || perm.equals("android.permission.READ_MEDIA_IMAGES")
+                || perm.equals("android.permission.READ_MEDIA_VIDEO")
+                || perm.equals("android.permission.READ_MEDIA_AUDIO");
+    }
+
+    private static void hookFakeGrantPermissions() {
+        try {
+            XC_MethodHook permHook = new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 1 && param.args[0] instanceof String) {
+                        if (isFakeGrantedPerm((String) param.args[0])) {
+                            param.setResult(PackageManager.PERMISSION_GRANTED);
+                        }
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(android.content.ContextWrapper.class, "checkSelfPermission", permHook);
+            try {
+                Class<?> ctxImpl = Class.forName("android.app.ContextImpl");
+                XposedBridge.hookAllMethods(ctxImpl, "checkSelfPermission", permHook);
+                XposedBridge.hookAllMethods(ctxImpl, "checkPermission", permHook);
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> appPm = Class.forName("android.app.ApplicationPackageManager");
+                XposedBridge.hookAllMethods(appPm, "checkPermission", permHook);
+            } catch (Throwable ignored) {}
+
+            XposedBridge.hookAllMethods(android.content.ContentResolver.class, "query", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 1 && param.args[0] instanceof android.net.Uri) {
+                        android.net.Uri uri = (android.net.Uri) param.args[0];
+                        String auth = uri.getAuthority();
+                        if (auth != null && (auth.equals("com.android.contacts")
+                                || auth.equals("contacts")
+                                || auth.equals("call_log")
+                                || auth.equals("sms")
+                                || auth.equals("media"))) {
+                            String[] proj = (param.args.length >= 2 && param.args[1] instanceof String[])
+                                    ? (String[]) param.args[1]
+                                    : new String[]{"_id"};
+                            param.setResult(new android.database.MatrixCursor(proj));
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook fake-grant permissions", t);
         }
     }
 }

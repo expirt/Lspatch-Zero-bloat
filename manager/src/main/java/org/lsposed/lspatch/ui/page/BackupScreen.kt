@@ -130,6 +130,9 @@ fun BackupScreen(navigator: Navigator) {
             TopAppBar(
                 title = { Text("Backup & Restore") },
                 actions = {
+                    IconButton(onClick = { navigator.go(org.lsposed.lspatch.ui.navigation.StorageDashboard) }) {
+                        Icon(Icons.Rounded.Backup, contentDescription = "Storage Dashboard")
+                    }
                     IconButton(onClick = { folderPicker.launch(null) }) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = "Select backup folder")
                     }

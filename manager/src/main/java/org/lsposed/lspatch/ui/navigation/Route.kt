@@ -64,6 +64,9 @@ sealed interface TopLevelRoute : Route {
 
 /** Per-app Anti-Detection & Identity Randomizer configuration screen. */
 @Serializable
+data object StorageDashboard : Route
+
+@Serializable
 data class IdentityFeatures(
     val token: String? = null,
     val packageName: String? = null,

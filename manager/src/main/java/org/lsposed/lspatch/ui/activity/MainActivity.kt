@@ -257,6 +257,7 @@ private fun EntryProviderScope<NavKey>.registerRoutes(navigator: Navigator) {
     entry<TopLevelRoute.Manage> { ManageScreen(navigator) }
     entry<TopLevelRoute.Backup> { BackupScreen(navigator) }
     entry<TopLevelRoute.Logs> { LogsScreen(navigator) }
+    entry<org.lsposed.lspatch.ui.navigation.StorageDashboard> { org.lsposed.lspatch.ui.page.StorageDashboardScreen(onBack = { navigator.back() }) }
 
     entry<SelectPatchTarget> { SelectPatchTargetScreen(navigator) }
     entry<BuiltInFilePicker> { route ->

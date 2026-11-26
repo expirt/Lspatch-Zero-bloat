@@ -71,6 +71,13 @@ public class LSPatchBackupProvider extends ContentProvider {
             return result;
         }
 
+        if ("getStorageStats".equals(method)) {
+            File dataDir = new File(ctx.getApplicationInfo().dataDir);
+            result.putBoolean("ok", true);
+            result.putLong("privateBytes", dirSizeBytes(dataDir));
+            return result;
+        }
+
         if (extras == null) {
             throw new IllegalArgumentException("Missing extras");
         }
@@ -294,5 +301,18 @@ public class LSPatchBackupProvider extends ContentProvider {
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
         return 0;
+    }
+
+    private static long dirSizeBytes(File f) {
+        if (f == null || !f.exists()) return 0L;
+        if (f.isFile()) return f.length();
+        long total = 0L;
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                total += dirSizeBytes(child);
+            }
+        }
+        return total;
     }
 }
