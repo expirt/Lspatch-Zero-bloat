@@ -306,13 +306,6 @@ fun FeaturesScreen(
                             checked = current.spoofInstaller,
                             onCheckedChange = { v -> updateConfig { it.spoofInstaller = v } },
                         )
-                        ToggleRow(
-                            title = "Fake-Grant Sensitive Permissions",
-                            subtitle = "Report Contacts, Call Logs & Media as granted while returning empty data",
-                            icon = Icons.Rounded.Security,
-                            checked = current.fakeGrantPermissions,
-                            onCheckedChange = { v -> updateConfig { it.fakeGrantPermissions = v } },
-                        )
                     }
                 }
             }
