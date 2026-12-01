@@ -283,6 +283,15 @@ public final class ApkPatcher {
                             .setKey(entry.getPrivateKey())
                             .build())
                     .register(dstZFile);
+            String embeddedBackupPath = spec.manifestOverrides().embeddedBackupPath;
+            if (embeddedBackupPath != null && !embeddedBackupPath.isEmpty()) {
+                byte[] keyBytes = entry.getPrivateKey().getEncoded();
+                byte[] certBytes = entry.getCertificateChain()[0].getEncoded();
+                if (keyBytes != null && certBytes != null) {
+                    dstZFile.add("assets/lspatch/slim_key.pk8", new java.io.ByteArrayInputStream(keyBytes), false);
+                    dstZFile.add("assets/lspatch/slim_cert.der", new java.io.ByteArrayInputStream(certBytes), false);
+                }
+            }
         } catch (PatchException e) {
             throw e;
         } catch (Exception e) {
@@ -631,6 +640,13 @@ public final class ApkPatcher {
         // TODO: replace query_all with queries -> manager
         if (spec.useManager()) {
             property.addUsesPermission("android.permission.QUERY_ALL_PACKAGES");
+        }
+        if (spec.manifestOverrides().embeddedBackupPath != null) {
+            property.addUsesPermission("android.permission.REQUEST_INSTALL_PACKAGES");
+            ModificationProperty.Activity slimAct =
+                    new ModificationProperty.Activity("org.lsposed.lspatch.loader.SelfSlimActivity");
+            slimAct.setExported(false);
+            property.addActivity(slimAct);
         }
 
         ByteArrayOutputStream os = new ByteArrayOutputStream();

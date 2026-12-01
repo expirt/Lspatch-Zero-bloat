@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.io.File
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.lsposed.lspatch.R
 import org.lsposed.lspatch.data.model.ModuleRef
@@ -149,6 +150,7 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
     val notAModule = stringResource(R.string.patch_module_not_a_module)
     val busyMessage = stringResource(R.string.patch_busy)
     val forceStopDone = stringResource(R.string.manage_forcestop_done)
+    val restartDone = stringResource(R.string.manage_restart_done, app?.label.orEmpty())
 
     // What the module picker chose, applied once on the way back -- see ModuleSelection.
     val selection by ModuleSelection.pending.collectAsState()
@@ -295,13 +297,23 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
                         if (mode == PatchMode.Local) MaterialTheme.colorScheme.secondary
                         else MaterialTheme.colorScheme.tertiary,
                     actionLabel =
-                        if (mode == PatchMode.Local && ShizukuApi.isPermissionGranted)
-                            stringResource(R.string.manage_forcestop)
+                        if (ShizukuApi.isPermissionGranted)
+                            stringResource(R.string.manage_restart)
                         else null,
                     onAction = {
                         scope.launch {
-                            ShizukuApi.runShellCommand("am force-stop ${app.app.packageName}")
-                            snackbarHost.show(forceStopDone, SnackbarTone.Success)
+                            val targetPkg = app?.app?.packageName ?: return@launch
+                            ShizukuApi.runShellCommand("am force-stop $targetPkg")
+                            delay(300)
+                            val launchIntent = LSPPackageManager.getLaunchIntentForPackage(targetPkg)?.apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            if (launchIntent != null) {
+                                runCatching { context.startActivity(launchIntent) }
+                            } else {
+                                ShizukuApi.runShellCommand("monkey -p $targetPkg -c android.intent.category.LAUNCHER 1")
+                            }
+                            snackbarHost.show(restartDone, SnackbarTone.Success)
                         }
                     },
                 )
@@ -413,35 +425,6 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
                         }
                     }
                     var showProfilesDialog by remember { mutableStateOf(false) }
-                    ActionDrawerItem(
-                        icon = Icons.Rounded.SettingsBackupRestore,
-                        title = "Update APK (Backup & Re-patch)",
-                        subtitle = "Back up internal data first, then re-apply saved config & modules",
-                    ) {
-                        scope.launch {
-                            if (PatchJobHost.busy) {
-                                snackbarHost.showSnackbar(busyMessage)
-                                return@launch
-                            }
-                            if (org.lsposed.lspatch.manager.BackupManager.hasBackupDir(context)) {
-                                val res = org.lsposed.lspatch.manager.BackupManager.backupApp(
-                                    packageName = packageName,
-                                    backupName = "pre_update_${System.currentTimeMillis()}",
-                                )
-                                res.onSuccess { count ->
-                                    snackbarHost.showSnackbar("Backed up $count files before update")
-                                }
-                            }
-                            beginPatch(rePatchRequestFor(app), navigator)
-                        }
-                    }
-                    ActionDrawerItem(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = "Multi-Account Profiles",
-                        subtitle = "Active: ${org.lsposed.lspatch.manager.ProfileManager.getActiveProfileName(packageName)}",
-                    ) {
-                        showProfilesDialog = true
-                    }
                     if (showProfilesDialog) {
                         var profiles by remember { mutableStateOf(org.lsposed.lspatch.manager.ProfileManager.listProfiles(packageName)) }
                         var newProfileName by remember { mutableStateOf("") }

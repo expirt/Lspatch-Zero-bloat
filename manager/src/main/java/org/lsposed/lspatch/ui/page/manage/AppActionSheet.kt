@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.lsposed.lspatch.R
 import org.lsposed.lspatch.lspApp
@@ -65,6 +67,7 @@ fun AppActionSheet(app: AppInfo, onDismiss: () -> Unit) {
 
     val shizukuUnavailable = stringResource(R.string.shizuku_unavailable)
     val forceStopped = stringResource(R.string.manage_forcestop_done)
+    val restarted = stringResource(R.string.manage_restart_done, app.label)
     val uninstalled = stringResource(R.string.manage_uninstall_successfully)
 
     val uninstallLauncher =
@@ -104,6 +107,30 @@ fun AppActionSheet(app: AppInfo, onDismiss: () -> Unit) {
                 ) {
                     onDismiss()
                     runCatching { context.startActivity(launchIntent) }
+                }
+            }
+            ActionDrawerItem(
+                icon = Icons.Rounded.Refresh,
+                title = stringResource(R.string.manage_restart),
+                subtitle = stringResource(R.string.manage_restart_desc),
+            ) {
+                onDismiss()
+                lspApp.globalScope.launch {
+                    if (!ShizukuApi.isPermissionGranted) {
+                        snackbarHost.show(shizukuUnavailable, SnackbarTone.Failure)
+                    } else {
+                        ShizukuApi.runShellCommand("am force-stop ${app.app.packageName}")
+                        delay(300)
+                        val intent = LSPPackageManager.getLaunchIntentForPackage(app.app.packageName)?.apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        if (intent != null) {
+                            runCatching { context.startActivity(intent) }
+                        } else {
+                            ShizukuApi.runShellCommand("monkey -p ${app.app.packageName} -c android.intent.category.LAUNCHER 1")
+                        }
+                        snackbarHost.show(restarted, SnackbarTone.Success)
+                    }
                 }
             }
             ActionDrawerItem(

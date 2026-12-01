@@ -104,6 +104,15 @@ public final class AntiDetection {
             if (master || fc.spoofInstaller) {
                 hookSpoofInstaller(selfPackage);
             }
+            if (master || fc.hideAccounts) {
+                hookHideAccounts();
+            }
+            if (master || fc.isolateClipboard) {
+                hookIsolateClipboard();
+            }
+            if (fc.sensorNoise) {
+                hookSensorNoise();
+            }
         }
     }
 
@@ -544,6 +553,69 @@ public final class AntiDetection {
             });
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook installer package", t);
+        }
+    }
+
+    private static void hookHideAccounts() {
+        try {
+            XposedBridge.hookAllMethods(android.accounts.AccountManager.class, "getAccounts", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(new android.accounts.Account[0]);
+                }
+            });
+            XposedBridge.hookAllMethods(android.accounts.AccountManager.class, "getAccountsByType", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(new android.accounts.Account[0]);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook AccountManager", t);
+        }
+    }
+
+    private static void hookIsolateClipboard() {
+        try {
+            XposedBridge.hookAllMethods(android.content.ClipboardManager.class, "hasPrimaryClip", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(false);
+                }
+            });
+            XposedBridge.hookAllMethods(android.content.ClipboardManager.class, "getPrimaryClip", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(null);
+                }
+            });
+            XposedBridge.hookAllMethods(android.content.ClipboardManager.class, "getText", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(null);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook ClipboardManager", t);
+        }
+    }
+
+    private static void hookSensorNoise() {
+        try {
+            Class<?> ssm = Class.forName("android.hardware.SystemSensorManager$SensorEventQueue");
+            XposedBridge.hookAllMethods(ssm, "dispatchSensorEvent", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 2 && param.args[1] instanceof float[]) {
+                        float[] values = (float[]) param.args[1];
+                        for (int i = 0; i < values.length; i++) {
+                            values[i] += (float) ((Math.random() - 0.5) * 0.02);
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook SensorEventQueue", t);
         }
     }
 }

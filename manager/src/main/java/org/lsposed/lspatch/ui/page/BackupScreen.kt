@@ -111,19 +111,14 @@ fun BackupScreen(navigator: Navigator) {
         LSPPackageManager.appList.filter { it.isLSPatched }
     }
 
-    val folderPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
-            if (uri != null) {
-                runCatching {
-                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    context.contentResolver.takePersistableUriPermission(uri, flags)
-                    LSPSettings.setBackupDirUri(uri.toString())
-                    scope.launch { snackbarHost.show("Backup folder saved", SnackbarTone.Success) }
-                }.onFailure { e ->
-                    scope.launch { snackbarHost.show(e.message ?: "Permission error", SnackbarTone.Failure) }
-                }
-            }
+    LaunchedEffect(Unit) {
+        val path = org.lsposed.lspatch.ui.navigation.FileSelection.consume("backup_dir")?.firstOrNull()
+        if (path != null) {
+            val uri = Uri.fromFile(java.io.File(path))
+            LSPSettings.setBackupDirUri(uri.toString())
+            scope.launch { snackbarHost.show("Backup folder saved", SnackbarTone.Success) }
         }
+    }
 
     Scaffold(
         topBar = {
@@ -133,7 +128,15 @@ fun BackupScreen(navigator: Navigator) {
                     IconButton(onClick = { navigator.go(org.lsposed.lspatch.ui.navigation.StorageDashboard) }) {
                         Icon(Icons.Rounded.Backup, contentDescription = "Storage Dashboard")
                     }
-                    IconButton(onClick = { folderPicker.launch(null) }) {
+                    IconButton(onClick = {
+                        navigator.go(
+                            org.lsposed.lspatch.ui.navigation.BuiltInFilePicker(
+                                requestedBy = "backup_dir",
+                                title = "Select Backup Folder",
+                                selectDirectory = true,
+                            )
+                        )
+                    }) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = "Select backup folder")
                     }
                 },
@@ -162,7 +165,7 @@ fun BackupScreen(navigator: Navigator) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                         )
-                        Button(onClick = { folderPicker.launch(null) }) {
+                        Button(onClick = { navigator.go(org.lsposed.lspatch.ui.navigation.BuiltInFilePicker(requestedBy = "backup_dir", title = "Select Backup Folder", selectDirectory = true)) }) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Choose Folder")
@@ -170,6 +173,7 @@ fun BackupScreen(navigator: Navigator) {
                     }
                 }
             }
+
 
             when {
                 loadingApps -> {
@@ -193,7 +197,7 @@ fun BackupScreen(navigator: Navigator) {
                                 app = app,
                                 onClick = {
                                     if (!hasFolder) {
-                                        folderPicker.launch(null)
+                                        navigator.go(org.lsposed.lspatch.ui.navigation.BuiltInFilePicker(requestedBy = "backup_dir", title = "Select Backup Folder", selectDirectory = true))
                                     } else {
                                         selectedApp = app
                                     }
@@ -203,6 +207,7 @@ fun BackupScreen(navigator: Navigator) {
                     }
                 }
             }
+
         }
     }
 
@@ -222,7 +227,7 @@ private fun BackupAppRow(
     val icon = rememberAppIcon(app)
     val config = remember(app.app.packageName) { PatchInputs.configOf(app) }
     val modeLabel = if (config?.mode == PatchMode.Integrated) "Integrated" else "Dynamic (Local)"
-    val redirectLabel = if (config?.storageRedirectEnabled == true) " • Redirected" else ""
+    val redirectLabel = if (org.lsposed.lspatch.manager.BackupManager.isRedirectEnabled(app.app.packageName, config)) " • Redirected" else ""
 
     Row(
         modifier =
@@ -281,12 +286,10 @@ private fun AppBackupsBottomSheet(
     val snackbarHost = LocalSnackbarHost.current
     val pkg = app.app.packageName
     val config = remember(pkg) { PatchInputs.configOf(app) }
-    val containerPath =
-        if (config?.storageRedirectEnabled == true) {
-            config.containerPath?.takeIf { it.isNotBlank() } ?: "/storage/emulated/0/Containers/$pkg"
-        } else null
+    val containerPath = remember(pkg) { BackupManager.getEffectiveContainerPath(pkg, config) }
 
     var backups by remember { mutableStateOf<List<BackupEntry>>(emptyList()) }
+    var cloudBackups by remember { mutableStateOf<List<org.lsposed.lspatch.manager.DriveBackupEntry>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<BackupEntry?>(null) }
@@ -294,38 +297,57 @@ private fun AppBackupsBottomSheet(
     var statusError by remember { mutableStateOf(false) }
 
     fun refresh() {
-        scope.launch { backups = BackupManager.listBackups(pkg) }
+        scope.launch {
+            backups = BackupManager.listBackups(pkg)
+        }
     }
 
     LaunchedEffect(pkg) { refresh() }
 
-    val importLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                scope.launch {
-                    busy = true
-                    statusMsg = null
-                    BackupManager.importBackupZip(pkg, uri, BackupManager.defaultBackupName())
-                        .onSuccess {
-                            refresh()
-                            statusError = false
-                            statusMsg = "Backup imported"
-                        }
-                        .onFailure {
-                            statusError = true
-                            statusMsg = it.message ?: "Import failed"
-                        }
-                    busy = false
+    val nav = org.matrix.vector.ui.navigation.LocalNavigator.current
+    LaunchedEffect(pkg) {
+        val importPath = org.lsposed.lspatch.ui.navigation.FileSelection.consume("backup_import")?.firstOrNull()
+        if (importPath != null) {
+            busy = true
+            statusMsg = null
+            BackupManager.importBackupZip(pkg, Uri.fromFile(java.io.File(importPath)), BackupManager.defaultBackupName())
+                .onSuccess {
+                    refresh()
+                    statusError = false
+                    statusMsg = "Backup imported"
                 }
-            }
+                .onFailure {
+                    statusError = true
+                    statusMsg = it.message ?: "Import failed"
+                }
+            busy = false
         }
+        val restorePath = org.lsposed.lspatch.ui.navigation.FileSelection.consume("backup_restore_direct")?.firstOrNull()
+        if (restorePath != null) {
+            busy = true
+            statusMsg = null
+            BackupManager.restoreApp(pkg, Uri.fromFile(java.io.File(restorePath)))
+                .onSuccess { count ->
+                    statusError = false
+                    statusMsg = "Restored $count items directly from .zip"
+                }
+                .onFailure {
+                    statusError = true
+                    statusMsg = it.message ?: "Restore failed"
+                }
+            busy = false
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -333,36 +355,238 @@ private fun AppBackupsBottomSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = pkg,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (config?.mode == PatchMode.Integrated) "Integrated" else "Dynamic",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
             Text(
                 text =
                     if (config?.mode == PatchMode.Integrated) {
-                        "Integrated app: create/export backups or embed a .zip during patching."
+                        "Create/export backups or embed a .zip during patching."
                     } else {
-                        "Dynamic app: create, rename, and restore internal + redirected data anytime."
+                        "Create, rename, and restore internal + redirected data anytime."
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            var overwriteBackup by remember { mutableStateOf(org.lsposed.lspatch.manager.GoogleDriveManager.isOverwriteEnabled()) }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
-                    onClick = { showCreateDialog = true },
+                    onClick = {
+                        if (BackupManager.hasSavedScopes(pkg)) {
+                            scope.launch {
+                                busy = true
+                                statusMsg = null
+                                val bkpName = if (overwriteBackup) "backup" else BackupManager.defaultBackupName()
+                                BackupManager.backupApp(
+                                    packageName = pkg,
+                                    backupName = bkpName,
+                                    containerPath = containerPath,
+                                    selectedInternalDirs = BackupManager.getSavedInternalDirs(pkg),
+                                    selectedExternalPaths = BackupManager.getSavedExternalPaths(pkg),
+                                ).onSuccess { count ->
+                                    statusError = false
+                                    statusMsg = "Backed up $count files ($bkpName.zip)"
+                                    refresh()
+                                }.onFailure {
+                                    statusError = true
+                                    statusMsg = it.message ?: "Backup failed"
+                                }
+                                busy = false
+                            }
+                        } else {
+                            showCreateDialog = true
+                        }
+                    },
                     enabled = !busy,
-                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f).height(48.dp),
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Backup Now")
                 }
                 OutlinedButton(
-                    onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    onClick = { nav.go(org.lsposed.lspatch.ui.navigation.BuiltInFilePicker(requestedBy = "backup_import", title = "Import Backup (.zip)", extensions = listOf("zip"))) },
                     enabled = !busy,
-                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.height(48.dp),
                 ) {
                     Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Import .zip")
                 }
+                IconButton(
+                    onClick = { showCreateDialog = true },
+                    enabled = !busy,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = "Change backup folders")
+                }
+            }
+
+            OutlinedButton(
+                onClick = { nav.go(org.lsposed.lspatch.ui.navigation.BuiltInFilePicker(requestedBy = "backup_restore_direct", title = "Restore Backup (.zip)", extensions = listOf("zip"))) },
+                enabled = !busy,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Restore .zip Directly")
+            }
+
+            // Save Mode Segmented Control
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Save Mode",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = if (overwriteBackup) "backup.zip" else "backup_timestamp.zip",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for ((isOv, lbl) in listOf(false to "Create New", true to "Overwrite")) {
+                        val sel = overwriteBackup == isOv
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (sel) MaterialTheme.colorScheme.secondaryContainer
+                                    else androidx.compose.ui.graphics.Color.Transparent
+                                )
+                                .clickable {
+                                    overwriteBackup = isOv
+                                    org.lsposed.lspatch.manager.GoogleDriveManager.setOverwriteEnabled(isOv)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = lbl,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            var autoHours by remember(pkg) {
+                mutableStateOf(org.lsposed.lspatch.manager.AutoBackupScheduler.getIntervalHours(context, pkg))
+            }
+            var showCustomScheduleDialog by remember { mutableStateOf(false) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Auto Backup: ${org.lsposed.lspatch.manager.AutoBackupScheduler.formatInterval(autoHours)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                androidx.compose.foundation.lazy.LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val options = listOf(0 to "Off", 1 to "1h", 6 to "6h", 12 to "12h", 24 to "Daily", 168 to "Weekly")
+                    items(options) { (hours, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = autoHours == hours,
+                            onClick = {
+                                autoHours = hours
+                                org.lsposed.lspatch.manager.AutoBackupScheduler.schedule(context, pkg, hours)
+                                statusError = false
+                                statusMsg = if (hours == 0) "Auto backup disabled" else "Auto backup set to ${org.lsposed.lspatch.manager.AutoBackupScheduler.formatInterval(hours)}"
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                    item {
+                        val isCustom = autoHours > 0 && autoHours !in setOf(1, 6, 12, 24, 168)
+                        androidx.compose.material3.FilterChip(
+                            selected = isCustom,
+                            onClick = { showCustomScheduleDialog = true },
+                            label = { Text(if (isCustom) "${autoHours}h" else "Custom") },
+                        )
+                    }
+                }
+            }
+
+            if (showCustomScheduleDialog) {
+                var hoursText by remember { mutableStateOf(if (autoHours > 0) autoHours.toString() else "6") }
+                AlertDialog(
+                    onDismissRequest = { showCustomScheduleDialog = false },
+                    title = { Text("Custom Auto Backup") },
+                    text = {
+                        OutlinedTextField(
+                            value = hoursText,
+                            onValueChange = { hoursText = it.filter { c -> c.isDigit() } },
+                            label = { Text("Interval in hours (1–168)") },
+                            singleLine = true,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val h = (hoursText.toIntOrNull() ?: 0).coerceIn(1, 168)
+                            autoHours = h
+                            org.lsposed.lspatch.manager.AutoBackupScheduler.schedule(context, pkg, h)
+                            statusError = false
+                            statusMsg = "Auto backup set to Every ${h}h"
+                            showCustomScheduleDialog = false
+                        }) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showCustomScheduleDialog = false }) { Text("Cancel") }
+                    },
+                )
             }
 
             statusMsg?.let { msg ->
@@ -386,6 +610,7 @@ private fun AppBackupsBottomSheet(
                 }
             }
 
+
             if (busy) {
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -397,6 +622,7 @@ private fun AppBackupsBottomSheet(
                     Text("Working...", style = MaterialTheme.typography.bodyMedium)
                 }
             }
+
 
             HorizontalDivider()
 
@@ -454,6 +680,7 @@ private fun AppBackupsBottomSheet(
                             ) {
                                 Icon(Icons.Rounded.Restore, contentDescription = "Restore")
                             }
+                
                             IconButton(
                                 enabled = !busy,
                                 onClick = { renameTarget = entry },
@@ -494,9 +721,12 @@ private fun AppBackupsBottomSheet(
                     }
                 }
             }
+
             Spacer(Modifier.height(16.dp))
         }
     }
+
+
 
     if (showCreateDialog) {
         var name by remember { mutableStateOf(BackupManager.defaultBackupName()) }
@@ -596,7 +826,8 @@ private fun AppBackupsBottomSheet(
                         }
                     }
                 }
-            },
+            }
+,
             confirmButton = {
                 TextButton(
                     enabled = scopes != null && (selectedInternal.isNotEmpty() || selectedExternal.isNotEmpty()),

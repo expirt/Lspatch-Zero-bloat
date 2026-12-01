@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import java.util.UUID
 import kotlinx.coroutines.launch
 import org.lsposed.lspatch.config.AppFeaturesStore
@@ -100,6 +101,7 @@ fun FeaturesScreen(
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHost = LocalSnackbarHost.current
+    val context = LocalContext.current
 
     var loading by remember { mutableStateOf(true) }
     var config by remember { mutableStateOf(FeatureConfig()) }
@@ -216,8 +218,7 @@ fun FeaturesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // --- Anti-Detection ---
-            FeatureSectionHeader(title = "Anti-Detection", icon = Icons.Rounded.Shield)
-            FeatureGroup {
+            CollapsibleFeatureSection(title = "Anti-Detection", icon = Icons.Rounded.Shield) {
                 ToggleRow(
                     title = "Enable Anti-Detection",
                     subtitle = "Master switch for LSPatch, root, and debugger cloaking",
@@ -306,13 +307,169 @@ fun FeaturesScreen(
                             checked = current.spoofInstaller,
                             onCheckedChange = { v -> updateConfig { it.spoofInstaller = v } },
                         )
+                        ToggleRow(
+                            title = "Hide Accounts",
+                            subtitle = "Return empty list for AccountManager.getAccounts()",
+                            icon = Icons.Rounded.VisibilityOff,
+                            checked = current.hideAccounts,
+                            onCheckedChange = { v -> updateConfig { it.hideAccounts = v } },
+                        )
+                        ToggleRow(
+                            title = "Isolate Clipboard",
+                            subtitle = "Block background clipboard reads (ClipboardManager)",
+                            icon = Icons.Rounded.Security,
+                            checked = current.isolateClipboard,
+                            onCheckedChange = { v -> updateConfig { it.isolateClipboard = v } },
+                        )
+                        ToggleRow(
+                            title = "Sensor Noise",
+                            subtitle = "Add subtle jitter to accelerometer/gyroscope events",
+                            icon = Icons.Rounded.Memory,
+                            checked = current.sensorNoise,
+                            onCheckedChange = { v -> updateConfig { it.sensorNoise = v } },
+                        )
                     }
                 }
             }
 
+            // --- Dynamic Storage Redirection ---
+            CollapsibleFeatureSection(title = "Dynamic Storage Redirection", icon = Icons.Rounded.Memory) {
+                    ToggleRow(
+                        title = "Enable Storage Redirection",
+                        subtitle = if (current.storageRedirectEnabled == null) "Currently inheriting APK default" else if (current.storageRedirectEnabled == true) "Dynamically forced ON" else "Dynamically forced OFF",
+                        icon = Icons.Rounded.Shield,
+                        checked = current.storageRedirectEnabled == true,
+                        onCheckedChange = { v -> updateConfig { it.storageRedirectEnabled = v } },
+                    )
+                    ToggleRow(
+                        title = "Transparent Path Spoofing",
+                        subtitle = "App sees clean virtual paths while physical I/O routes to container",
+                        icon = Icons.Rounded.VisibilityOff,
+                        checked = current.storageSpoofing ?: (current.storageRedirectEnabled == true),
+                        onCheckedChange = { v -> updateConfig { it.storageSpoofing = v } },
+                    )
+                    IdentityField(
+                        label = "Container Path (e.g. Containers/{pkg} or /storage/emulated/0/...)",
+                        value = current.containerPath.orEmpty(),
+                        revision = revision,
+                        onValueChange = { v -> updateConfig { it.containerPath = v.ifBlank { null } } },
+                    )
+                    if (current.hasAnyStorageOverride()) {
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = {
+                                updateConfig {
+                                    it.storageRedirectEnabled = null
+                                    it.storageSpoofing = null
+                                    it.containerPath = null
+                                    it.redirectInternal = null
+                                    it.redirectExternal = null
+                                    it.redirectDatabases = null
+                                    it.redirectPreferences = null
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Rounded.ClearAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Reset to APK Default")
+                        }
+                    }
+                }
+
+                // --- Section 1.5: Permission Spoofing ---
+                val requestedPerms: List<String> = remember(packageName) {
+                    if (packageName.isNullOrBlank()) {
+                        emptyList()
+                    } else {
+                        runCatching {
+                            context.packageManager.getPackageInfo(
+                                packageName,
+                                android.content.pm.PackageManager.GET_PERMISSIONS,
+                            )?.requestedPermissions?.filterNotNull()?.distinct()?.sorted().orEmpty()
+                        }.getOrDefault(emptyList())
+                    }
+                }
+                var permExpanded by remember { mutableStateOf(false) }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { permExpanded = !permExpanded },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column {
+                                    Text("Permission Spoofing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    val activeCount = current.permissionSpoofModes?.count { it.value > 0 } ?: 0
+                                    Text(
+                                        text = if (activeCount == 0) "${requestedPerms.size} permissions (Default)" else "$activeCount spoofed",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (permExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                            )
+                        }
+                        AnimatedVisibility(visible = permExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (requestedPerms.isEmpty()) {
+                                    Text("No requested permissions found.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        for ((m, lbl) in listOf(0 to "All Default", 1 to "All Grant", 2 to "All Blank")) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    updateConfig { cfg ->
+                                                        val map = java.util.HashMap<String, Int>()
+                                                        if (m > 0) requestedPerms.forEach { map[it] = m }
+                                                        cfg.permissionSpoofModes = map
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            ) { Text(lbl, maxLines = 1) }
+                                        }
+                                    }
+                                    for (perm in requestedPerms) {
+                                        val mode = current.permissionSpoofModes?.get(perm) ?: 0
+                                        val shortName = perm.substringAfterLast('.')
+                                        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                            Text(shortName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                            Text(perm, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                for ((m, lbl) in listOf(0 to "Default", 1 to "Grant", 2 to "Blank")) {
+                                                    FilterChip(
+                                                        selected = mode == m,
+                                                        onClick = {
+                                                            updateConfig { cfg ->
+                                                                val map = java.util.HashMap(cfg.permissionSpoofModes ?: emptyMap())
+                                                                if (m == 0) map.remove(perm) else map[perm] = m
+                                                                cfg.permissionSpoofModes = map
+                                                            }
+                                                        },
+                                                        label = { Text(lbl) },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
             // --- Identity Randomizer ---
-            FeatureSectionHeader(title = "Identity Randomizer", icon = Icons.Rounded.Fingerprint)
-            FeatureGroup {
+            CollapsibleFeatureSection(title = "Identity Randomizer", icon = Icons.Rounded.Fingerprint) {
                 ToggleRow(
                     title = "Enable Identity Spoofer",
                     subtitle = "Spoof hardware IDs, device fingerprint, network, and telephony",
@@ -357,8 +514,7 @@ fun FeaturesScreen(
                     }
 
                     // Core Identifiers
-                    FeatureSectionHeader(title = "Device & Advertising IDs", icon = Icons.Rounded.Fingerprint)
-                    FeatureGroup {
+                    CollapsibleFeatureSection(title = "Device & Advertising IDs", icon = Icons.Rounded.Fingerprint) {
                         Column(
                             Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -468,8 +624,7 @@ fun FeaturesScreen(
                     }
 
                     // Network / Wi-Fi / Bluetooth
-                    FeatureSectionHeader(title = "Wi-Fi & Bluetooth", icon = Icons.Rounded.Wifi)
-                    FeatureGroup {
+                    CollapsibleFeatureSection(title = "Wi-Fi & Bluetooth", icon = Icons.Rounded.Wifi) {
                         Column(
                             Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -511,8 +666,7 @@ fun FeaturesScreen(
                     }
 
                     // Telephony / SIM / Carrier
-                    FeatureSectionHeader(title = "Telephony & SIM", icon = Icons.Rounded.SimCard)
-                    FeatureGroup {
+                    CollapsibleFeatureSection(title = "Telephony & SIM", icon = Icons.Rounded.SimCard) {
                         Column(
                             Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -572,8 +726,7 @@ fun FeaturesScreen(
                     }
 
                     // WebView / User-Agent
-                    FeatureSectionHeader(title = "WebView & HTTP", icon = Icons.Rounded.Http)
-                    FeatureGroup {
+                    CollapsibleFeatureSection(title = "WebView & HTTP", icon = Icons.Rounded.Http) {
                         Column(
                             Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -592,10 +745,170 @@ fun FeaturesScreen(
                             )
                         }
                     }
+
+                    // Location & GPS
+                    CollapsibleFeatureSection(title = "Location & GPS", icon = Icons.Rounded.PhoneAndroid) {
+                        Column(
+                            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ToggleRow(
+                                title = "Spoof GPS Location",
+                                subtitle = "Override LocationManager.getLastKnownLocation()",
+                                icon = Icons.Rounded.PhoneAndroid,
+                                checked = current.spoofLocation,
+                                onCheckedChange = { v -> updateConfig { it.spoofLocation = v } },
+                            )
+                            IdentityField(
+                                label = "Latitude (e.g. 37.7749)",
+                                value = if (current.fakeLatitude == 0.0) "" else current.fakeLatitude.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.fakeLatitude = v.toDoubleOrNull() ?: 0.0 } },
+                            )
+                            IdentityField(
+                                label = "Longitude (e.g. -122.4194)",
+                                value = if (current.fakeLongitude == 0.0) "" else current.fakeLongitude.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.fakeLongitude = v.toDoubleOrNull() ?: 0.0 } },
+                            )
+                        }
+                    }
+
+                    // Display & Environment
+                    CollapsibleFeatureSection(title = "Display & Environment", icon = Icons.Rounded.Memory) {
+                        Column(
+                            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            IdentityField(
+                                label = "Screen Width (px)",
+                                value = if (current.screenWidth <= 0) "" else current.screenWidth.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.screenWidth = v.toIntOrNull() ?: 0 } },
+                            )
+                            IdentityField(
+                                label = "Screen Height (px)",
+                                value = if (current.screenHeight <= 0) "" else current.screenHeight.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.screenHeight = v.toIntOrNull() ?: 0 } },
+                            )
+                            IdentityField(
+                                label = "Screen DPI",
+                                value = if (current.screenDpi <= 0) "" else current.screenDpi.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.screenDpi = v.toIntOrNull() ?: 0 } },
+                            )
+                            IdentityField(
+                                label = "GPU Renderer",
+                                value = current.gpuRenderer.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.gpuRenderer = v.ifBlank { null } } },
+                            )
+                            IdentityField(
+                                label = "GPU Vendor",
+                                value = current.gpuVendor.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.gpuVendor = v.ifBlank { null } } },
+                            )
+                            IdentityField(
+                                label = "Timezone (e.g. America/New_York)",
+                                value = current.timezone.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.timezone = v.ifBlank { null } } },
+                            )
+                            IdentityField(
+                                label = "Locale (e.g. en_US)",
+                                value = current.locale.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.locale = v.ifBlank { null } } },
+                            )
+                            IdentityField(
+                                label = "Battery Level (1-100)",
+                                value = if (current.batteryLevel <= 0) "" else current.batteryLevel.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.batteryLevel = v.toIntOrNull()?.coerceIn(0, 100) ?: 0 } },
+                            )
+                            ToggleRow(
+                                title = "Spoof System Uptime",
+                                subtitle = "Offset SystemClock.elapsedRealtime() & uptimeMillis()",
+                                icon = Icons.Rounded.Memory,
+                                checked = current.spoofUptime,
+                                onCheckedChange = { v -> updateConfig { it.spoofUptime = v } },
+                            )
+                        }
+                    }
+
+                    // Firebase & Analytics
+                    CollapsibleFeatureSection(title = "Firebase & Analytics", icon = Icons.Rounded.Fingerprint) {
+                        Column(
+                            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ToggleRow(
+                                title = "Spoof Firebase Installation ID",
+                                subtitle = "Isolate FirebaseInstallations.getId() per app",
+                                icon = Icons.Rounded.Fingerprint,
+                                checked = current.spoofFirebaseId,
+                                onCheckedChange = { v -> updateConfig { it.spoofFirebaseId = v } },
+                            )
+                            IdentityField(
+                                label = "Firebase ID",
+                                value = current.firebaseId.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.firebaseId = v.ifBlank { null } } },
+                                onRandomize = { updateConfig { it.firebaseId = FeatureConfig.randomHex(22) } },
+                            )
+                        }
+                    }
                 }
             }
 
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleFeatureSection(
+    title: String,
+    icon: ImageVector,
+    initiallyExpanded: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse" else "Expand",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier.padding(bottom = 8.dp),
+                content = content,
+            )
         }
     }
 }

@@ -95,6 +95,15 @@ public final class IdentitySpoofer {
             if (fc.batteryLevel > 0 && fc.batteryLevel <= 100) {
                 hookBattery(fc.batteryLevel);
             }
+            if (fc.spoofLocation) {
+                hookLocation(fc);
+            }
+            if (fc.screenWidth > 0 && fc.screenHeight > 0) {
+                hookDisplayMetrics(fc);
+            }
+            if (fc.spoofUptime) {
+                hookUptime(fc);
+            }
         }
     }
 
@@ -106,6 +115,9 @@ public final class IdentitySpoofer {
             sAppInstalled = true;
             if (FeatureConfig.nonEmpty(fc.advertisingId) || FeatureConfig.nonEmpty(fc.appSetId)) {
                 hookGmsIds(appClassLoader, fc);
+            }
+            if (fc.spoofFirebaseId && FeatureConfig.nonEmpty(fc.firebaseId)) {
+                hookFirebaseId(appClassLoader, fc.firebaseId.trim());
             }
         }
     }
@@ -612,5 +624,88 @@ public final class IdentitySpoofer {
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook BatteryManager.getIntProperty", t);
         }
+    }
+
+    private static void hookLocation(final FeatureConfig fc) {
+        try {
+            XposedBridge.hookAllMethods(android.location.LocationManager.class, "getLastKnownLocation", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    String provider = param.args.length > 0 && param.args[0] instanceof String
+                            ? (String) param.args[0] : android.location.LocationManager.GPS_PROVIDER;
+                    android.location.Location loc = new android.location.Location(provider);
+                    loc.setLatitude(fc.fakeLatitude);
+                    loc.setLongitude(fc.fakeLongitude);
+                    loc.setAccuracy(5.0f);
+                    loc.setTime(System.currentTimeMillis());
+                    loc.setElapsedRealtimeNanos(android.os.SystemClock.elapsedRealtimeNanos());
+                    param.setResult(loc);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook LocationManager", t);
+        }
+    }
+
+    private static void hookDisplayMetrics(final FeatureConfig fc) {
+        try {
+            XC_MethodHook metricsHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.args.length > 0 && param.args[0] instanceof android.util.DisplayMetrics) {
+                        android.util.DisplayMetrics dm = (android.util.DisplayMetrics) param.args[0];
+                        dm.widthPixels = fc.screenWidth;
+                        dm.heightPixels = fc.screenHeight;
+                        if (fc.screenDpi > 0) {
+                            dm.densityDpi = fc.screenDpi;
+                            dm.density = fc.screenDpi / 160f;
+                        }
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(android.view.Display.class, "getMetrics", metricsHook);
+            XposedBridge.hookAllMethods(android.view.Display.class, "getRealMetrics", metricsHook);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook DisplayMetrics", t);
+        }
+    }
+
+    private static void hookUptime(final FeatureConfig fc) {
+        try {
+            final long baseOffset = fc.fakeUptimeMs > 0 ? fc.fakeUptimeMs : 3600_000L;
+            final long startReal = android.os.SystemClock.elapsedRealtime();
+            XposedBridge.hookAllMethods(android.os.SystemClock.class, "elapsedRealtime", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    long real = (Long) param.getResult();
+                    param.setResult(baseOffset + Math.max(0L, real - startReal));
+                }
+            });
+            XposedBridge.hookAllMethods(android.os.SystemClock.class, "uptimeMillis", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    long real = (Long) param.getResult();
+                    param.setResult(baseOffset + Math.max(0L, real - startReal));
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook SystemClock uptime", t);
+        }
+    }
+
+    private static void hookFirebaseId(ClassLoader appClassLoader, final String fakeId) {
+        try {
+            Class<?> fis = Class.forName("com.google.firebase.installations.FirebaseInstallations", false, appClassLoader);
+            XposedBridge.hookAllMethods(fis, "getId", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        Class<?> tasks = Class.forName("com.google.android.gms.tasks.Tasks", false, appClassLoader);
+                        Object task = XposedHelpers.callStaticMethod(tasks, "forResult", fakeId);
+                        param.setResult(task);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable ignored) {}
     }
 }

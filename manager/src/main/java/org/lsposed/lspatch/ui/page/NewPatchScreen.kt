@@ -519,31 +519,23 @@ private fun ConfigureBody(
             }
         }
 
-    val iconLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri != null) {
-                scope.launch {
-                    try {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            val bmp = android.graphics.BitmapFactory.decodeStream(stream)
-                            if (bmp != null) {
-                                val tempFile =
-                                    java.io.File(
-                                        context.cacheDir,
-                                        "custom_icon_" + System.currentTimeMillis() + ".png"
-                                    )
-                                java.io.FileOutputStream(tempFile).use { out ->
-                                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-                                }
-                                onCustomIcon(tempFile.absolutePath)
-                            }
+    LaunchedEffect(Unit) {
+        val path = FileSelection.consume("new_patch_icon")?.firstOrNull()
+        if (path != null) {
+            scope.launch {
+                try {
+                    val bmp = android.graphics.BitmapFactory.decodeFile(path)
+                    if (bmp != null) {
+                        val tempFile = java.io.File(context.cacheDir, "custom_icon_" + System.currentTimeMillis() + ".png")
+                        java.io.FileOutputStream(tempFile).use { out ->
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                         }
-                    } catch (e: Exception) {
-                        // ignored
+                        onCustomIcon(tempFile.absolutePath)
                     }
-                }
+                } catch (_: Exception) {}
             }
         }
+    }
 
     Column(
         Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -964,10 +956,11 @@ private fun ConfigureBody(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
+                val nav = org.matrix.vector.ui.navigation.LocalNavigator.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { iconLauncher.launch("image/*") }
+                        .clickable { nav.go(BuiltInFilePicker(requestedBy = "new_patch_icon", title = "Select Icon", extensions = listOf("png", "jpg", "jpeg", "webp"))) }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -999,7 +992,7 @@ private fun ConfigureBody(
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.patch_custom_icon_remove))
                         }
                     } else {
-                        OutlinedButton(onClick = { iconLauncher.launch("image/*") }) {
+                        OutlinedButton(onClick = { nav.go(BuiltInFilePicker(requestedBy = "new_patch_icon", title = "Select Icon", extensions = listOf("png", "jpg", "jpeg", "webp"))) }) {
                             Text(stringResource(R.string.patch_custom_icon_select))
                         }
                     }

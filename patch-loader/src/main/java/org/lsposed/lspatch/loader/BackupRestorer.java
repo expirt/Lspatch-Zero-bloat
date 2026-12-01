@@ -74,7 +74,7 @@ public final class BackupRestorer {
                     String rootCanonical = null;
                     if (name.startsWith("internal/")) {
                         String rel = name.substring("internal/".length());
-                        if (!rel.isEmpty() && !rel.startsWith("cache/") && !rel.startsWith("code_cache/")) {
+                        if (!rel.isEmpty() && !rel.startsWith("cache/") && !rel.startsWith("code_cache/") && !rel.startsWith("oat/")) {
                             outFile = new File(internalTarget, rel);
                             rootCanonical = internalCanonical;
                         }

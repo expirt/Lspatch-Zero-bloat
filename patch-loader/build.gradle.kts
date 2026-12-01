@@ -64,7 +64,6 @@ dependencies {
     implementation("vector:daemon-service")
     implementation(projects.share.android)
     implementation(projects.share.java)
-    implementation(projects.apkzlib)
 
     implementation(libs.gson)
 }

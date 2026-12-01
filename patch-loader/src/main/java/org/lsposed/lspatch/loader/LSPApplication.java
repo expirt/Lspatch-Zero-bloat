@@ -150,6 +150,7 @@ public class LSPApplication {
         if (activeFeatures != null) {
             IdentitySpoofer.installPreApp(context, activeFeatures);
             AntiDetection.install(context, activeFeatures, context.getPackageName());
+            PermissionSpoofer.init(activeFeatures);
         }
 
         // WARN: Since it uses `XResource`, the following class should not be initialized
@@ -474,11 +475,42 @@ public class LSPApplication {
             GmsRedirector.activate(context, gmsReplacementPackage);
         }
 
-        if (config.optBoolean("storageRedirectEnabled", false)) {
-            StorageRedirector.activate(context, config);
+        boolean srEnabled = config.optBoolean("storageRedirectEnabled", false);
+        JSONObject effectiveSrConfig = config;
+        if (activeFeatures != null && activeFeatures.hasAnyStorageOverride()) {
+            if (activeFeatures.storageRedirectEnabled != null) {
+                srEnabled = activeFeatures.storageRedirectEnabled;
+            }
+            if (srEnabled) {
+                try {
+                    effectiveSrConfig = new JSONObject(config.toString());
+                    effectiveSrConfig.put("storageRedirectEnabled", true);
+                    if (activeFeatures.storageSpoofing != null) {
+                        effectiveSrConfig.put("storageSpoofing", activeFeatures.storageSpoofing);
+                    }
+                    if (FeatureConfig.nonEmpty(activeFeatures.containerPath)) {
+                        effectiveSrConfig.put("containerPath", activeFeatures.containerPath.trim());
+                    }
+                    if (activeFeatures.redirectInternal != null) {
+                        effectiveSrConfig.put("redirectInternal", activeFeatures.redirectInternal);
+                    }
+                    if (activeFeatures.redirectExternal != null) {
+                        effectiveSrConfig.put("redirectExternal", activeFeatures.redirectExternal);
+                    }
+                    if (activeFeatures.redirectDatabases != null) {
+                        effectiveSrConfig.put("redirectDatabases", activeFeatures.redirectDatabases);
+                    }
+                    if (activeFeatures.redirectPreferences != null) {
+                        effectiveSrConfig.put("redirectPreferences", activeFeatures.redirectPreferences);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        if (srEnabled) {
+            StorageRedirector.activate(context, effectiveSrConfig);
         }
         if (activeFeatures != null) {
-            StorageRedirector.applyNativeFeatures(context, config, activeFeatures);
+            StorageRedirector.applyNativeFeatures(context, effectiveSrConfig, activeFeatures);
         }
 
         // Register the resource directory for legacy resource hooking. The LoadedApk constructor hook

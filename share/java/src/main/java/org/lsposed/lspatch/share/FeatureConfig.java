@@ -13,6 +13,7 @@ public class FeatureConfig {
 
     // --- Anti-Detection ---
     public boolean antiDetectionEnabled;
+    public java.util.Map<String, Integer> permissionSpoofModes;
     public boolean hideLspatchTraces;
     public boolean hidePackages;
     public boolean hideDevOptions;
@@ -72,11 +73,45 @@ public class FeatureConfig {
     public String locale;
     public int batteryLevel;
 
+    // --- Dynamic Storage Redirection ---
+    public Boolean storageRedirectEnabled;
+    public Boolean storageSpoofing;
+    public String containerPath;
+    public Boolean redirectInternal;
+    public Boolean redirectExternal;
+    public Boolean redirectDatabases;
+    public Boolean redirectPreferences;
+
+    // --- Location & Motion ---
+    public boolean spoofLocation;
+    public double fakeLatitude;
+    public double fakeLongitude;
+    public boolean sensorNoise;
+
+    // --- Display & Hardware ---
+    public int screenWidth;
+    public int screenHeight;
+    public int screenDpi;
+    public boolean spoofCpuRam;
+
+    // --- Environment & Uptime ---
+    public boolean spoofUptime;
+    public long fakeUptimeMs;
+
+    // --- Account, Analytics & Clipboard Privacy ---
+    public boolean hideAccounts;
+    public boolean spoofFirebaseId;
+    public String firebaseId;
+    public boolean isolateClipboard;
+
     public FeatureConfig() {}
 
     public FeatureConfig copy() {
         FeatureConfig c = new FeatureConfig();
         c.antiDetectionEnabled = antiDetectionEnabled;
+        if (permissionSpoofModes != null) {
+            c.permissionSpoofModes = new java.util.HashMap<>(permissionSpoofModes);
+        }
         c.hideLspatchTraces = hideLspatchTraces;
         c.hidePackages = hidePackages;
         c.hideDevOptions = hideDevOptions;
@@ -128,6 +163,29 @@ public class FeatureConfig {
         c.timezone = timezone;
         c.locale = locale;
         c.batteryLevel = batteryLevel;
+
+        c.storageRedirectEnabled = storageRedirectEnabled;
+        c.storageSpoofing = storageSpoofing;
+        c.containerPath = containerPath;
+        c.redirectInternal = redirectInternal;
+        c.redirectExternal = redirectExternal;
+        c.redirectDatabases = redirectDatabases;
+        c.redirectPreferences = redirectPreferences;
+
+        c.spoofLocation = spoofLocation;
+        c.fakeLatitude = fakeLatitude;
+        c.fakeLongitude = fakeLongitude;
+        c.sensorNoise = sensorNoise;
+        c.screenWidth = screenWidth;
+        c.screenHeight = screenHeight;
+        c.screenDpi = screenDpi;
+        c.spoofCpuRam = spoofCpuRam;
+        c.spoofUptime = spoofUptime;
+        c.fakeUptimeMs = fakeUptimeMs;
+        c.hideAccounts = hideAccounts;
+        c.spoofFirebaseId = spoofFirebaseId;
+        c.firebaseId = firebaseId;
+        c.isolateClipboard = isolateClipboard;
         return c;
     }
 
@@ -142,7 +200,10 @@ public class FeatureConfig {
                 || antiDebug
                 || hideVpn
                 || hideWifiScan
-                || spoofInstaller;
+                || spoofInstaller
+                || hideAccounts
+                || isolateClipboard
+                || sensorNoise;
     }
 
     public boolean hasAnyBuildSpoof() {
@@ -179,11 +240,29 @@ public class FeatureConfig {
                 || nonEmpty(carrierName)
                 || nonEmpty(carrierMccMnc)
                 || nonEmpty(countryIso)
-                || nonEmpty(userAgent);
+                || nonEmpty(userAgent)
+                || spoofLocation
+                || screenWidth > 0
+                || spoofUptime
+                || spoofFirebaseId
+                || nonEmpty(gpuRenderer)
+                || nonEmpty(timezone)
+                || nonEmpty(locale)
+                || batteryLevel > 0;
+    }
+
+    public boolean hasAnyStorageOverride() {
+        return storageRedirectEnabled != null
+                || storageSpoofing != null
+                || nonEmpty(containerPath)
+                || redirectInternal != null
+                || redirectExternal != null
+                || redirectDatabases != null
+                || redirectPreferences != null;
     }
 
     public boolean isEmpty() {
-        return !hasAnyAntiDetection() && !hasAnyIdentitySpoof();
+        return !hasAnyAntiDetection() && !hasAnyIdentitySpoof() && !hasAnyStorageOverride();
     }
 
     public boolean needsNativeHooks() {

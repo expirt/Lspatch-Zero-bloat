@@ -23,3 +23,4 @@
 -dontwarn androidx.annotation.VisibleForTesting
 
 -keep class org.lsposed.lspatch.loader.SelfSlimActivity { *; }
+-keep class org.lsposed.lspatch.loader.SelfSlimActivity$* { *; }

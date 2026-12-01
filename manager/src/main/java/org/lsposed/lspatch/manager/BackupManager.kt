@@ -52,10 +52,65 @@ object BackupManager {
     private fun authorityFor(packageName: String) =
         Uri.parse("content://$packageName${Constants.BACKUP_PROVIDER_AUTHORITY_SUFFIX}")
 
+    private fun scopePrefs() = lspApp.getSharedPreferences("lspatch_backup_scopes", Context.MODE_PRIVATE)
+
+    fun hasSavedScopes(packageName: String): Boolean =
+        scopePrefs().getBoolean("saved_$packageName", false)
+
+    fun getSavedInternalDirs(packageName: String): List<String>? {
+        if (!hasSavedScopes(packageName)) return null
+        return scopePrefs().getStringSet("int_$packageName", emptySet())?.toList() ?: emptyList()
+    }
+
+    fun getSavedExternalPaths(packageName: String): List<String>? {
+        if (!hasSavedScopes(packageName)) return null
+        return scopePrefs().getStringSet("ext_$packageName", emptySet())?.toList() ?: emptyList()
+    }
+
+    fun saveScopes(packageName: String, internalDirs: List<String>, externalPaths: List<String>) {
+        scopePrefs().edit()
+            .putBoolean("saved_$packageName", true)
+            .putStringSet("int_$packageName", internalDirs.toSet())
+            .putStringSet("ext_$packageName", externalPaths.toSet())
+            .apply()
+    }
+
+    fun isRedirectEnabled(
+        packageName: String,
+        staticConfig: org.lsposed.lspatch.share.PatchConfig? = null,
+    ): Boolean {
+        val dynamic = org.lsposed.lspatch.config.AppFeaturesStore.get(packageName)
+        return dynamic?.storageRedirectEnabled ?: (staticConfig?.storageRedirectEnabled == true)
+    }
+
+    fun getEffectiveContainerPath(
+        packageName: String,
+        staticConfig: org.lsposed.lspatch.share.PatchConfig? = null,
+    ): String? {
+        val dynamic = org.lsposed.lspatch.config.AppFeaturesStore.get(packageName)
+        val enabled = dynamic?.storageRedirectEnabled ?: (staticConfig?.storageRedirectEnabled == true)
+        if (!enabled) return null
+
+        val tpl = dynamic?.containerPath?.takeIf { it.isNotBlank() }
+            ?: staticConfig?.containerPath?.takeIf { it.isNotBlank() }
+            ?: "Containers/{pkg}"
+        val resolved = if (tpl.contains("{pkg}")) {
+            tpl.replace("{pkg}", packageName)
+        } else {
+            val trimmed = tpl.trimEnd('/')
+            if (trimmed.endsWith("/$packageName") || trimmed == packageName) trimmed else "$trimmed/$packageName"
+        }
+        return if (resolved.startsWith("/")) resolved else "/storage/emulated/0/$resolved"
+    }
+
     fun hasBackupDir(context: Context = lspApp): Boolean {
         val raw = LSPSettings.backupDirUri.value
         if (raw.isBlank()) return false
         val uri = Uri.parse(raw)
+        if (uri.scheme == "file") {
+            val dir = uri.path?.let { File(it) } ?: return false
+            return dir.exists() && dir.isDirectory && dir.canWrite()
+        }
         return context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
     }
 
@@ -103,6 +158,23 @@ object BackupManager {
         val raw = LSPSettings.backupDirUri.value
         if (raw.isBlank()) return@withContext emptyList()
         val treeUri = Uri.parse(raw)
+        if (treeUri.scheme == "file") {
+            val baseDir = treeUri.path?.let { File(it) } ?: return@withContext emptyList()
+            val pkgDir = File(baseDir, packageName)
+            if (!pkgDir.exists() || !pkgDir.isDirectory) return@withContext emptyList()
+            return@withContext pkgDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) }
+                ?.map {
+                    BackupEntry(
+                        documentUri = Uri.fromFile(it),
+                        name = it.name,
+                        sizeBytes = it.length(),
+                        lastModified = it.lastModified(),
+                    )
+                }
+                ?.sortedByDescending { it.lastModified }
+                ?: emptyList()
+        }
         val cr = lspApp.contentResolver
         runCatching {
             val pkgDirUri = findPackageDir(lspApp, treeUri, packageName) ?: return@withContext emptyList()
@@ -226,6 +298,93 @@ object BackupManager {
         BackupScopes(internalDirs = internal, externalTargets = external)
     }
 
+    suspend fun backupAppToFile(
+        packageName: String,
+        destFile: File,
+        containerPath: String? = null,
+        selectedInternalDirs: List<String>? = getSavedInternalDirs(packageName),
+        selectedExternalPaths: List<String>? = getSavedExternalPaths(packageName),
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cr = lspApp.contentResolver
+            val internalZip = File(lspApp.cacheDir, "bkp_tmp_int_${System.currentTimeMillis()}.zip")
+            try {
+                var totalCount = 0
+                val wantInternal = selectedInternalDirs == null || selectedInternalDirs.isNotEmpty()
+                if (wantInternal) {
+                    val pfd = ParcelFileDescriptor.open(
+                        internalZip,
+                        ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE or ParcelFileDescriptor.MODE_READ_WRITE,
+                    )
+                    val extras = Bundle().apply {
+                        putParcelable("pfd", pfd)
+                        if (!selectedInternalDirs.isNullOrEmpty()) {
+                            putStringArrayList("includeDirs", ArrayList(selectedInternalDirs))
+                        }
+                    }
+                    val res = pfd.use {
+                        cr.call(authorityFor(packageName), "backup", null, extras)
+                    } ?: throw IllegalStateException("App did not respond. Make sure it was patched with this LSPatch version.")
+                    if (!res.getBoolean("ok", false)) {
+                        throw IllegalStateException(res.getString("error") ?: "Backup failed inside app")
+                    }
+                    totalCount = res.getInt("fileCount", 0)
+                }
+
+                val extTargets: List<File> = when {
+                    selectedExternalPaths != null -> selectedExternalPaths.map { File(it) }.filter { it.exists() }
+                    else -> {
+                        val c = containerPath?.let { File(it) }?.takeIf { it.exists() && it.isDirectory }
+                        if (c != null) listOf(c) else emptyList()
+                    }
+                }
+
+                if (extTargets.isNotEmpty() || !wantInternal) {
+                    val buf = ByteArray(16384)
+                    ZipOutputStream(FileOutputStream(destFile)).use { zos ->
+                        if (wantInternal && internalZip.exists()) {
+                            ZipInputStream(FileInputStream(internalZip)).use { zis ->
+                                var entry = zis.nextEntry
+                                while (entry != null) {
+                                    zos.putNextEntry(ZipEntry(entry.name))
+                                    if (!entry.isDirectory) {
+                                        var len: Int
+                                        while (zis.read(buf).also { len = it } > 0) zos.write(buf, 0, len)
+                                    }
+                                    zos.closeEntry()
+                                    entry = zis.nextEntry
+                                }
+                            }
+                        }
+                        for (ext in extTargets) {
+                            val prefix = if (containerPath != null && ext.absolutePath == containerPath) {
+                                "container"
+                            } else {
+                                "container/${ext.name}"
+                            }
+                            if (ext.isDirectory) {
+                                totalCount += zipDirectory(ext, prefix, zos, buf)
+                            } else if (ext.isFile) {
+                                zos.putNextEntry(ZipEntry(prefix))
+                                FileInputStream(ext).use { fis ->
+                                    var len: Int
+                                    while (fis.read(buf).also { len = it } > 0) zos.write(buf, 0, len)
+                                }
+                                zos.closeEntry()
+                                totalCount++
+                            }
+                        }
+                    }
+                } else {
+                    internalZip.copyTo(destFile, overwrite = true)
+                }
+                totalCount
+            } finally {
+                internalZip.delete()
+            }
+        }
+    }
+
     suspend fun backupApp(
         packageName: String,
         backupName: String,
@@ -320,15 +479,23 @@ object BackupManager {
                     internalZip
                 }
 
-                val pkgDirUri = ensurePackageDir(lspApp, treeUri, packageName)
-                val destUri = DocumentsContract.createDocument(cr, pkgDirUri, "application/zip", fileName)
-                    ?: throw IllegalStateException("Could not create $fileName in backup folder")
+                if (treeUri.scheme == "file") {
+                    val baseDir = treeUri.path?.let { File(it) } ?: throw IllegalStateException("Invalid backup folder path")
+                    val pkgDir = File(baseDir, packageName)
+                    if (!pkgDir.exists()) pkgDir.mkdirs()
+                    val destFile = File(pkgDir, fileName)
+                    finalFile.copyTo(destFile, overwrite = true)
+                } else {
+                    val pkgDirUri = ensurePackageDir(lspApp, treeUri, packageName)
+                    val destUri = DocumentsContract.createDocument(cr, pkgDirUri, "application/zip", fileName)
+                        ?: throw IllegalStateException("Could not create $fileName in backup folder")
 
-                cr.openOutputStream(destUri)?.use { out ->
-                    FileInputStream(finalFile).use { input ->
-                        input.copyTo(out)
-                    }
-                } ?: throw IllegalStateException("Could not write to $fileName")
+                    cr.openOutputStream(destUri)?.use { out ->
+                        FileInputStream(finalFile).use { input ->
+                            input.copyTo(out)
+                        }
+                    } ?: throw IllegalStateException("Could not write to $fileName")
+                }
 
                 totalCount
             } finally {
@@ -416,14 +583,24 @@ object BackupManager {
             val clean = newName.trim()
             require(clean.isNotEmpty()) { "Name cannot be empty" }
             val finalName = if (clean.endsWith(".zip", ignoreCase = true)) clean else "$clean.zip"
-            DocumentsContract.renameDocument(lspApp.contentResolver, entry.documentUri, finalName)
+            if (entry.documentUri.scheme == "file") {
+                val src = File(entry.documentUri.path!!)
+                val dst = File(src.parentFile, finalName)
+                check(src.renameTo(dst)) { "Failed to rename backup file" }
+            } else {
+                DocumentsContract.renameDocument(lspApp.contentResolver, entry.documentUri, finalName)
+            }
             Unit
         }
     }
 
     suspend fun deleteBackup(entry: BackupEntry): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            DocumentsContract.deleteDocument(lspApp.contentResolver, entry.documentUri)
+            if (entry.documentUri.scheme == "file") {
+                File(entry.documentUri.path!!).delete()
+            } else {
+                DocumentsContract.deleteDocument(lspApp.contentResolver, entry.documentUri)
+            }
             Unit
         }
     }
@@ -437,12 +614,22 @@ object BackupManager {
                 val cr = lspApp.contentResolver
                 val clean = backupName.trim().ifBlank { defaultBackupName() }
                 val fileName = if (clean.endsWith(".zip", ignoreCase = true)) clean else "$clean.zip"
-                val pkgDirUri = ensurePackageDir(lspApp, treeUri, packageName)
-                val destUri = DocumentsContract.createDocument(cr, pkgDirUri, "application/zip", fileName)
-                    ?: throw IllegalStateException("Could not create $fileName")
-                cr.openInputStream(sourceUri)?.use { input ->
-                    cr.openOutputStream(destUri)?.use { out -> input.copyTo(out) }
-                } ?: throw IllegalStateException("Could not read selected file")
+                if (treeUri.scheme == "file") {
+                    val baseDir = treeUri.path?.let { File(it) } ?: throw IllegalStateException("Invalid backup folder path")
+                    val pkgDir = File(baseDir, packageName)
+                    if (!pkgDir.exists()) pkgDir.mkdirs()
+                    val destFile = File(pkgDir, fileName)
+                    cr.openInputStream(sourceUri)?.use { input ->
+                        FileOutputStream(destFile).use { out -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("Could not read selected file")
+                } else {
+                    val pkgDirUri = ensurePackageDir(lspApp, treeUri, packageName)
+                    val destUri = DocumentsContract.createDocument(cr, pkgDirUri, "application/zip", fileName)
+                        ?: throw IllegalStateException("Could not create $fileName")
+                    cr.openInputStream(sourceUri)?.use { input ->
+                        cr.openOutputStream(destUri)?.use { out -> input.copyTo(out) }
+                    } ?: throw IllegalStateException("Could not read selected file")
+                }
                 Unit
             }
         }

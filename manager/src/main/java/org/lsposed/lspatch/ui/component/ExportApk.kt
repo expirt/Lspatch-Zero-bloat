@@ -50,21 +50,21 @@ fun rememberExportApk(): ExportApkLauncher {
     val failed = stringResource(R.string.patch_export_failed)
 
     var pending by remember { mutableStateOf<List<File>>(emptyList()) }
+    var pendingName by remember { mutableStateOf("patched.apk") }
+    val nav = org.matrix.vector.ui.navigation.LocalNavigator.current
 
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val dirPath = org.lsposed.lspatch.ui.navigation.FileSelection.consume("export_apk_dir")?.firstOrNull()
         val files = pending
+        val outName = pendingName
         pending = emptyList()
-        if (uri == null || files.isEmpty()) return@rememberLauncherForActivityResult
+        if (dirPath == null || files.isEmpty()) return@LaunchedEffect
         scope.launch {
-            // Shown from a coroutine of its own, because showing a message suspends until it is
-            // dismissed: awaited here, the copy would not begin until the message saying it had
-            // begun was already gone.
             launch { snackbarHost.show(running, SnackbarTone.Working) }
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                    val outFile = File(dirPath, outName)
+                    outFile.outputStream().use { output ->
                         if (files.size == 1) {
                             files.first().inputStream().use { it.copyTo(output) }
                         } else {
@@ -76,7 +76,7 @@ fun rememberExportApk(): ExportApkLauncher {
                                 }
                             }
                         }
-                    } ?: throw java.io.IOException("Cannot write to the chosen location")
+                    }
                 }.isSuccess
             }
             snackbarHost.show(
@@ -86,12 +86,19 @@ fun rememberExportApk(): ExportApkLauncher {
         }
     }
 
-    return remember {
+    return remember(nav) {
         ExportApkLauncher { label, files ->
             if (files.isEmpty()) return@ExportApkLauncher
             pending = files
             val safe = label.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "patched" }
-            launcher.launch(if (files.size == 1) "$safe.apk" else "$safe-apks.zip")
+            pendingName = if (files.size == 1) "$safe.apk" else "$safe-apks.zip"
+            nav.go(
+                org.lsposed.lspatch.ui.navigation.BuiltInFilePicker(
+                    requestedBy = "export_apk_dir",
+                    title = "Select Export Folder",
+                    selectDirectory = true,
+                )
+            )
         }
     }
 }

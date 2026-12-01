@@ -220,15 +220,18 @@ private fun CustomKeystoreForm(onSaved: () -> Unit) {
     var aliasError by rememberSaveable { mutableStateOf<Int?>(null) }
     var aliasPasswordError by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openInputStream(uri).use { input ->
-                MyKeyStore.tmpFile.outputStream().use { output -> input?.copyTo(output) }
+    val nav = org.matrix.vector.ui.navigation.LocalNavigator.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val path = org.lsposed.lspatch.ui.navigation.FileSelection.consume("keystore_file")?.firstOrNull()
+        if (path != null) {
+            runCatching {
+                java.io.File(path).inputStream().use { input ->
+                    MyKeyStore.tmpFile.outputStream().use { output -> input.copyTo(output) }
+                }
             }
+            fileName = java.io.File(path).name
+            fileError = null
         }
-        fileName = uri.lastPathSegment?.substringAfterLast('/') ?: uri.path.orEmpty()
-        fileError = null
     }
 
     Column(
@@ -241,7 +244,15 @@ private fun CustomKeystoreForm(onSaved: () -> Unit) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable { picker.launch("*/*") }
+                .clickable {
+                    nav.go(
+                        org.lsposed.lspatch.ui.navigation.BuiltInFilePicker(
+                            requestedBy = "keystore_file",
+                            title = "Select Keystore",
+                            extensions = listOf("jks", "bks", "p12", "pfx", "keystore", "pem"),
+                        )
+                    )
+                }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

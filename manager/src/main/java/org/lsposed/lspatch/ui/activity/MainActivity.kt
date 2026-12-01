@@ -256,6 +256,7 @@ private fun EntryProviderScope<NavKey>.registerRoutes(navigator: Navigator) {
     entry<TopLevelRoute.Store> { RepoScreen(navigator) }
     entry<TopLevelRoute.Manage> { ManageScreen(navigator) }
     entry<TopLevelRoute.Backup> { BackupScreen(navigator) }
+    entry<TopLevelRoute.Cloud> { org.lsposed.lspatch.ui.page.CloudScreen(navigator) }
     entry<TopLevelRoute.Logs> { LogsScreen(navigator) }
     entry<org.lsposed.lspatch.ui.navigation.StorageDashboard> { org.lsposed.lspatch.ui.page.StorageDashboardScreen(onBack = { navigator.back() }) }
 
@@ -268,6 +269,7 @@ private fun EntryProviderScope<NavKey>.registerRoutes(navigator: Navigator) {
             extensions = route.extensions,
             multiSelect = route.multiSelect,
             initialPath = route.initialPath,
+            selectDirectory = route.selectDirectory,
         )
     }
     entry<NewPatch> { route -> NewPatchScreen(navigator, token = route.token) }

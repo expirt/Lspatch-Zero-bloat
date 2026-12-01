@@ -48,6 +48,8 @@ sealed interface TopLevelRoute : Route {
 
     @Serializable data object Backup : TopLevelRoute
 
+    @Serializable data object Cloud : TopLevelRoute
+
     @Serializable data object Logs : TopLevelRoute
 }
 
@@ -90,6 +92,7 @@ data class BuiltInFilePicker(
     val extensions: List<String> = listOf("apk", "xapk", "apks", "apkm"),
     val multiSelect: Boolean = false,
     val initialPath: String? = null,
+    val selectDirectory: Boolean = false,
 ) : Route
 
 /** One patched app: what it was built with, and everything that can be done to it. */
@@ -143,6 +146,13 @@ val TOP_LEVEL_DESTINATIONS: List<TopLevelDestination> =
             "backup",
             TopLevelRoute.Backup,
             R.string.nav_backup,
+            Icons.Outlined.Backup,
+            Icons.Rounded.Backup,
+        ),
+        TopLevelDestination(
+            "cloud",
+            TopLevelRoute.Cloud,
+            R.string.nav_cloud,
             Icons.Outlined.Backup,
             Icons.Rounded.Backup,
         ),

@@ -58,6 +58,9 @@
     <string name="manage_forcestop">Force stop</string>
     <string name="manage_forcestop_desc">Stop the app and its background processes</string>
     <string name="manage_forcestop_done">Force-stopped</string>
+    <string name="manage_restart">Restart app</string>
+    <string name="manage_restart_desc">Stop the app and launch it again</string>
+    <string name="manage_restart_done">Restarted %1$s</string>
     <string name="manage_info_desc">View in system app settings</string>
     <string name="manage_module_applies_to">Applies to</string>
     <string name="manage_module_applies_none">Not enabled for any app yet</string>
@@ -409,6 +412,7 @@
 
     <!-- Backup & Features -->
     <string name="nav_backup">Backup</string>
+    <string name="nav_cloud">Cloud</string>
     <string name="patch_features_title">Features</string>
     <string name="patch_features_desc">Identity randomizer &amp; anti-detection</string>
     <string name="patch_embed_backup">Embed Backup (.zip)</string>
