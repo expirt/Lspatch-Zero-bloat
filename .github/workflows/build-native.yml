@@ -18,7 +18,6 @@ jobs:
         run: |
           rm -rf core
           tar -xzf core_native_ci.tar.gz
-          ls -la core core/external
 
       - name: Setup NDK 29
         uses: nttld/setup-ndk@v1
@@ -39,6 +38,7 @@ jobs:
             -DANDROID_PLATFORM=android-28 \
             -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_MODULE_STD=OFF \
             -DCMAKE_CXX_FLAGS="-DVERSION_CODE=504 -DVERSION_NAME=\\\"1.2\\\" -DVERSION_HASH=\\\"ci\\\"" \
             -DVECTOR_ROOT="$PWD/core"
           cmake --build build_arm64 -j$(nproc)
