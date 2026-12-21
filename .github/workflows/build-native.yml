@@ -12,7 +12,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
+          fetch-depth: 0
+
+      - name: Fetch core submodule (full history for pinned ref)
+        run: |
+          git submodule update --init --recursive
 
       - name: Setup NDK 29
         uses: nttld/setup-ndk@v1
