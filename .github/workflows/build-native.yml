@@ -13,11 +13,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: false
-          fetch-depth: 0
 
-      - name: Fetch core submodule (full history for pinned ref)
+      - name: Extract vendored core native sources
         run: |
-          git submodule update --init --recursive
+          rm -rf core
+          tar -xzf core_native_ci.tar.gz
+          ls -la core core/external
 
       - name: Setup NDK 29
         uses: nttld/setup-ndk@v1
