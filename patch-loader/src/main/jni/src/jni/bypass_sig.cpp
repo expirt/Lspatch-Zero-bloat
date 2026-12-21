@@ -5,9 +5,22 @@
 #include "bypass_sig.h"
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <link.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <ucontext.h>
+#include <unistd.h>
 
+#include <atomic>
+#include <cerrno>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <set>
@@ -245,6 +258,339 @@ void hookDlopen() {
     }
 }
 
+// ---- Level 4: pure Seccomp-BPF `openat`/`openat2` redirect --------------------------------------
+//
+// Traps openat/openat2 syscalls originating outside `g_oriSyscallPage` via SIGSYS. Zero libc
+// inline hooks and zero app .text instruction patching, while catching inline `svc #0` from any
+// loaded library, data-dir packer, or JIT region.
+using RawSyscallFn = long (*)(long nr, long a0, long a1, long a2, long a3, long a4, long a5);
+
+uintptr_t g_oriSyscallPage = 0;
+size_t g_oriSyscallPageSize = 0;
+RawSyscallFn g_rawSyscall = nullptr;
+std::atomic<bool> g_seccompArmed{false};
+struct sigaction g_prevSigsys{};
+
+// Trampoline machine code:
+//   mov x8, x0
+//   mov x0, x1
+//   mov x1, x2
+//   mov x2, x3
+//   mov x3, x4
+//   mov x4, x5
+//   mov x5, x6
+//   svc #0
+//   ret
+constexpr uint32_t kArm64RawSyscallStub[] = {
+    0xaa0003e8,  // mov x8, x0
+    0xaa0103e0,  // mov x0, x1
+    0xaa0203e1,  // mov x1, x2
+    0xaa0303e2,  // mov x2, x3
+    0xaa0403e3,  // mov x3, x4
+    0xaa0503e4,  // mov x4, x5
+    0xaa0603e5,  // mov x5, x6
+    0xd4000001,  // svc #0
+    0xd65f03c0,  // ret
+};
+
+void seccompSigsysHandler(int sig, siginfo_t *info, void *ucontext) {
+    if (sig != SIGSYS || info == nullptr || info->si_code != SYS_SECCOMP || ucontext == nullptr) {
+        if (g_prevSigsys.sa_flags & SA_SIGINFO) {
+            if (g_prevSigsys.sa_sigaction != nullptr) g_prevSigsys.sa_sigaction(sig, info, ucontext);
+        } else if (g_prevSigsys.sa_handler != SIG_DFL && g_prevSigsys.sa_handler != SIG_IGN) {
+            g_prevSigsys.sa_handler(sig);
+        }
+        return;
+    }
+
+    auto *uc = static_cast<ucontext_t *>(ucontext);
+    auto *regs = uc->uc_mcontext.regs;
+    long nr = static_cast<long>(regs[8]);
+    long a0 = static_cast<long>(regs[0]);
+    long a1 = static_cast<long>(regs[1]);
+    long a2 = static_cast<long>(regs[2]);
+    long a3 = static_cast<long>(regs[3]);
+    long a4 = static_cast<long>(regs[4]);
+    long a5 = static_cast<long>(regs[5]);
+
+    if (isPathSyscall(nr) && a1 != 0 && !apkPath.empty() && !redirectPath.empty()) {
+        const char *pathname = reinterpret_cast<const char *>(a1);
+        if (std::strncmp(pathname, apkPath.c_str(), apkPath.size() + 1) == 0) {
+            a1 = reinterpret_cast<long>(redirectPath.c_str());
+        }
+    }
+
+    regs[0] = static_cast<uint64_t>(g_rawSyscall(nr, a0, a1, a2, a3, a4, a5));
+}
+
+bool installSeccompBpf() {
+    bool expected = false;
+    if (!g_seccompArmed.compare_exchange_strong(expected, true)) {
+        return true;
+    }
+
+    long pageSize = sysconf(_SC_PAGESIZE);
+    g_oriSyscallPageSize = pageSize > 0 ? static_cast<size_t>(pageSize) : 4096;
+    void *page = mmap(nullptr, g_oriSyscallPageSize, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED) {
+        LOGE("Seccomp: mmap ori_syscall_page failed: {}", errno);
+        g_seccompArmed.store(false);
+        return false;
+    }
+    std::memcpy(page, kArm64RawSyscallStub, sizeof(kArm64RawSyscallStub));
+    if (mprotect(page, g_oriSyscallPageSize, PROT_READ | PROT_EXEC) != 0) {
+        LOGE("Seccomp: mprotect ori_syscall_page RX failed: {}", errno);
+        munmap(page, g_oriSyscallPageSize);
+        g_seccompArmed.store(false);
+        return false;
+    }
+    __builtin___clear_cache(static_cast<char *>(page),
+                            static_cast<char *>(page) + sizeof(kArm64RawSyscallStub));
+    g_oriSyscallPage = reinterpret_cast<uintptr_t>(page);
+    g_rawSyscall = reinterpret_cast<RawSyscallFn>(page);
+
+    struct sigaction sa{};
+    sa.sa_sigaction = &seccompSigsysHandler;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGSYS, &sa, &g_prevSigsys) != 0) {
+        LOGE("Seccomp: failed to register SIGSYS handler: {}", errno);
+        munmap(page, g_oriSyscallPageSize);
+        g_oriSyscallPage = 0;
+        g_rawSyscall = nullptr;
+        g_seccompArmed.store(false);
+        return false;
+    }
+
+    // Check instruction_pointer (offsetof(seccomp_data, instruction_pointer) = 8 on 64-bit).
+    // Allow syscalls executed directly from g_oriSyscallPage (4KB aligned page) to prevent recursion.
+    uint32_t pageLo = static_cast<uint32_t>(g_oriSyscallPage & 0xffffffffULL);
+    uint32_t pageHi = static_cast<uint32_t>(g_oriSyscallPage >> 32);
+    uint32_t pageMaskLo = static_cast<uint32_t>(~(g_oriSyscallPageSize - 1) & 0xffffffffULL);
+
+    struct sock_filter filter[] = {
+        // Check arch == AUDIT_ARCH_AARCH64
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        // Allow syscalls from our own ori_syscall_page (ip_hi == pageHi && (ip_lo & pageMaskLo) == pageLo)
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, instruction_pointer) + 4),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, pageHi, 0, 3),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, instruction_pointer)),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, pageMaskLo),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, pageLo, 4, 0),
+        // Trap __NR_openat and __NR_openat2
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_openat, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_openat2, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog{};
+    prog.len = static_cast<unsigned short>(sizeof(filter) / sizeof(filter[0]));
+    prog.filter = filter;
+
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        LOGE("Seccomp: prctl(PR_SET_NO_NEW_PRIVS) failed: {}", errno);
+        g_seccompArmed.store(false);
+        return false;
+    }
+#ifndef SECCOMP_SET_MODE_FILTER
+#define SECCOMP_SET_MODE_FILTER 1
+#endif
+#ifndef SECCOMP_FILTER_FLAG_TSYNC
+#define SECCOMP_FILTER_FLAG_TSYNC 1
+#endif
+    long rc = syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog);
+    if (rc != 0) {
+        LOGW("Seccomp: TSYNC failed ({}), retrying single-thread", errno);
+        rc = syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog);
+    }
+    if (rc != 0) {
+        LOGE("Seccomp: seccomp(SET_MODE_FILTER) failed: {}", errno);
+        g_seccompArmed.store(false);
+        return false;
+    }
+    LOGD("Seccomp armed: {} -> {} (ori_syscall_page={:#x})", apkPath.c_str(), redirectPath.c_str(),
+         g_oriSyscallPage);
+    return true;
+}
+
+// ---- Level 5: Stealth GOT/PLT redirect ----------------------------------------------------------
+//
+// Patches GOT/PLT slots of app-owned native libraries for openat/openat64/open/open64/fopen
+// without touching libc .text or app .text.
+std::atomic<bool> g_stealthArmed{false};
+std::mutex g_stealthMutex;
+std::set<uintptr_t> g_patchedGotSlots;
+
+const char *maybeRedirectPath(const char *pathname) {
+    if (pathname != nullptr && !apkPath.empty() && pathname == apkPath) {
+        return redirectPath.c_str();
+    }
+    return pathname;
+}
+
+int stealth_openat(int dirfd, const char *pathname, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & (O_CREAT | O_TMPFILE)) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = static_cast<mode_t>(va_arg(ap, int));
+        va_end(ap);
+    }
+    return openat(dirfd, maybeRedirectPath(pathname), flags, mode);
+}
+
+int stealth_open(const char *pathname, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & (O_CREAT | O_TMPFILE)) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = static_cast<mode_t>(va_arg(ap, int));
+        va_end(ap);
+    }
+    return open(maybeRedirectPath(pathname), flags, mode);
+}
+
+FILE *stealth_fopen(const char *pathname, const char *mode) {
+    return fopen(maybeRedirectPath(pathname), mode);
+}
+
+void *resolveStealthReplacement(const char *sym) {
+    if (sym == nullptr) return nullptr;
+    if (std::strcmp(sym, "openat") == 0 || std::strcmp(sym, "openat64") == 0) {
+        return reinterpret_cast<void *>(&stealth_openat);
+    }
+    if (std::strcmp(sym, "open") == 0 || std::strcmp(sym, "open64") == 0) {
+        return reinterpret_cast<void *>(&stealth_open);
+    }
+    if (std::strcmp(sym, "fopen") == 0 || std::strcmp(sym, "fopen64") == 0) {
+        return reinterpret_cast<void *>(&stealth_fopen);
+    }
+    return nullptr;
+}
+
+bool patchGotSlot(uintptr_t slotAddr, void *replacement) {
+    if (!g_patchedGotSlots.insert(slotAddr).second) return false;
+    long pageSize = sysconf(_SC_PAGESIZE);
+    size_t ps = pageSize > 0 ? static_cast<size_t>(pageSize) : 4096;
+    uintptr_t pageStart = slotAddr & ~(ps - 1);
+    if (mprotect(reinterpret_cast<void *>(pageStart), ps, PROT_READ | PROT_WRITE) != 0) {
+        g_patchedGotSlots.erase(slotAddr);
+        return false;
+    }
+    *reinterpret_cast<void **>(slotAddr) = replacement;
+    return true;
+}
+
+int stealthPhdrCallback(struct dl_phdr_info *info, size_t, void *data) {
+    int *patchedCount = static_cast<int *>(data);
+    const char *name = info->dlpi_name;
+    if (name == nullptr || name[0] == '\0') return 0;
+    std::string_view n{name};
+    bool appOwned = (!g_appDirPrefix.empty() && n.compare(0, g_appDirPrefix.size(), g_appDirPrefix) == 0) ||
+                    n.find("/cache/lspatch/origin/") != std::string_view::npos;
+    if (!appOwned) return 0;
+    if (n.find("/assets/lspatch/so/") != std::string_view::npos) return 0;
+
+    const ElfW(Dyn) *dyn = nullptr;
+    for (int i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC) {
+            dyn = reinterpret_cast<const ElfW(Dyn) *>(info->dlpi_addr + info->dlpi_phdr[i].p_vaddr);
+            break;
+        }
+    }
+    if (dyn == nullptr) return 0;
+
+    const ElfW(Sym) *symtab = nullptr;
+    const char *strtab = nullptr;
+    const ElfW(Rela) *jmprel = nullptr;
+    size_t pltrelsz = 0;
+    const ElfW(Rela) *rela = nullptr;
+    size_t relasz = 0;
+
+    for (; dyn->d_tag != DT_NULL; ++dyn) {
+        switch (dyn->d_tag) {
+            case DT_SYMTAB:
+                symtab = reinterpret_cast<const ElfW(Sym) *>(dyn->d_un.d_ptr);
+                break;
+            case DT_STRTAB:
+                strtab = reinterpret_cast<const char *>(dyn->d_un.d_ptr);
+                break;
+            case DT_JMPREL:
+                jmprel = reinterpret_cast<const ElfW(Rela) *>(dyn->d_un.d_ptr);
+                break;
+            case DT_PLTRELSZ:
+                pltrelsz = static_cast<size_t>(dyn->d_un.d_val);
+                break;
+            case DT_RELA:
+                rela = reinterpret_cast<const ElfW(Rela) *>(dyn->d_un.d_ptr);
+                break;
+            case DT_RELASZ:
+                relasz = static_cast<size_t>(dyn->d_un.d_val);
+                break;
+        }
+    }
+    if (symtab == nullptr || strtab == nullptr) return 0;
+
+    auto scanRela = [&](const ElfW(Rela) *table, size_t byteSize) {
+        if (table == nullptr || byteSize == 0) return;
+        size_t count = byteSize / sizeof(ElfW(Rela));
+        for (size_t i = 0; i < count; ++i) {
+            uint32_t symIdx = ELF64_R_SYM(table[i].r_info);
+            if (symIdx == 0) continue;
+            const char *symName = strtab + symtab[symIdx].st_name;
+            void *rep = resolveStealthReplacement(symName);
+            if (rep == nullptr) continue;
+            uintptr_t slot = info->dlpi_addr + table[i].r_offset;
+            if (patchGotSlot(slot, rep)) {
+                ++(*patchedCount);
+                LOGD("Stealth GOT redirect {} in {} slot {:#x}", symName, name, slot);
+            }
+        }
+    };
+    scanRela(jmprel, pltrelsz);
+    scanRela(rela, relasz);
+    return 0;
+}
+
+int scanStealthGot() {
+    std::lock_guard<std::mutex> lock(g_stealthMutex);
+    if (g_appDirPrefix.empty()) return 0;
+    int patched = 0;
+    dl_iterate_phdr(&stealthPhdrCallback, &patched);
+    return patched;
+}
+
+void *(*g_orig_stealth_android_dlopen_ext)(const char *, int, const void *, const void *) = nullptr;
+void *my_stealth_android_dlopen_ext(const char *filename, int flags, const void *extinfo,
+                                    const void *caller_addr) {
+    void *h = g_orig_stealth_android_dlopen_ext(filename, flags, extinfo, caller_addr);
+    if (h != nullptr) scanStealthGot();
+    return h;
+}
+
+void *(*g_orig_stealth_dlopen)(const char *, int, const void *) = nullptr;
+void *my_stealth_dlopen(const char *filename, int flags, const void *caller_addr) {
+    void *h = g_orig_stealth_dlopen(filename, flags, caller_addr);
+    if (h != nullptr) scanStealthGot();
+    return h;
+}
+
+void hookStealthDlopen() {
+    ElfImage linker("linker64");
+    if (auto ext = linker.getSymbAddress<void *>("__loader_android_dlopen_ext")) {
+        DobbyHook(ext, reinterpret_cast<dobby_dummy_func_t>(my_stealth_android_dlopen_ext),
+                  reinterpret_cast<dobby_dummy_func_t *>(&g_orig_stealth_android_dlopen_ext));
+    }
+    if (auto plain = linker.getSymbAddress<void *>("__loader_dlopen")) {
+        DobbyHook(plain, reinterpret_cast<dobby_dummy_func_t>(my_stealth_dlopen),
+                  reinterpret_cast<dobby_dummy_func_t *>(&g_orig_stealth_dlopen));
+    }
+}
+
 }  // namespace
 
 #endif  // defined(__aarch64__)
@@ -306,9 +652,60 @@ VECTOR_DEF_NATIVE_METHOD(void, SigBypass, enableOpenatHook, jstring origApkPath,
     GetC(true);  // stays after HookOpenat: the art_symbol_resolver lambda above uses GetC()
 }
 
+VECTOR_DEF_NATIVE_METHOD(jboolean, SigBypass, enableSeccompRedirect, jstring origApkPath,
+                         jstring cacheApkPath) {
+#if defined(__aarch64__)
+    if (origApkPath == nullptr || cacheApkPath == nullptr) {
+        LOGE("Seccomp: redirect paths cannot be null");
+        return JNI_FALSE;
+    }
+    lsplant::JUTFString str1(env, origApkPath);
+    lsplant::JUTFString str2(env, cacheApkPath);
+    apkPath = str1.get();
+    redirectPath = str2.get();
+    if (apkPath.empty() || redirectPath.empty()) return JNI_FALSE;
+    return installSeccompBpf() ? JNI_TRUE : JNI_FALSE;
+#else
+    LOGW("enableSeccompRedirect: implemented on arm64 only");
+    return JNI_FALSE;
+#endif
+}
+
+VECTOR_DEF_NATIVE_METHOD(jboolean, SigBypass, enableStealthRedirect, jstring origApkPath,
+                         jstring cacheApkPath) {
+#if defined(__aarch64__)
+    if (origApkPath == nullptr || cacheApkPath == nullptr) {
+        LOGE("Stealth: redirect paths cannot be null");
+        return JNI_FALSE;
+    }
+    lsplant::JUTFString str1(env, origApkPath);
+    lsplant::JUTFString str2(env, cacheApkPath);
+    apkPath = str1.get();
+    redirectPath = str2.get();
+    if (apkPath.empty() || redirectPath.empty()) return JNI_FALSE;
+    {
+        std::lock_guard<std::mutex> lock(g_stealthMutex);
+        auto slash = apkPath.find_last_of('/');
+        g_appDirPrefix = slash == std::string::npos ? apkPath : apkPath.substr(0, slash);
+    }
+    bool expected = false;
+    if (g_stealthArmed.compare_exchange_strong(expected, true)) {
+        hookStealthDlopen();
+    }
+    int patched = scanStealthGot();
+    LOGD("enableStealthRedirect armed; {} GOT slot(s) patched so far", patched);
+    return JNI_TRUE;
+#else
+    LOGW("enableStealthRedirect: implemented on arm64 only");
+    return JNI_FALSE;
+#endif
+}
+
 static JNINativeMethod gMethods[] = {
     VECTOR_NATIVE_METHOD(SigBypass, enableOpenatHook, "(Ljava/lang/String;Ljava/lang/String;)V"),
-    VECTOR_NATIVE_METHOD(SigBypass, enableSvcRedirect, "()V")};
+    VECTOR_NATIVE_METHOD(SigBypass, enableSvcRedirect, "()V"),
+    VECTOR_NATIVE_METHOD(SigBypass, enableSeccompRedirect, "(Ljava/lang/String;Ljava/lang/String;)Z"),
+    VECTOR_NATIVE_METHOD(SigBypass, enableStealthRedirect, "(Ljava/lang/String;Ljava/lang/String;)Z")};
 
 void RegisterBypass(JNIEnv *env) { REGISTER_VECTOR_NATIVE_METHODS(SigBypass); }
 
