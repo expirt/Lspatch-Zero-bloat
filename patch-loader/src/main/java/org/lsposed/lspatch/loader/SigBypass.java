@@ -12,8 +12,6 @@ import android.os.Parcelable;
 import android.util.Base64;
 import android.util.Log;
 
-import com.google.gson.JsonSyntaxException;
-
 import org.lsposed.lspatch.loader.util.XLog;
 import org.lsposed.lspatch.share.Constants;
 import org.json.JSONException;
@@ -291,6 +289,13 @@ public class SigBypass {
             hookPackageArchiveInfo(context);
             hookSigningCertificateCheck(context);
         }
+
+        // Level 6 (Neon) additionally wraps ActivityThread.sPackageManager so direct binder-layer
+        // queries (before ApplicationPackageManager) also see the original signature.
+        if (sigBypassLevel >= Constants.SIGBYPASS_LV_NEON) {
+            hookActivityThreadPackageManager(context);
+        }
+
         if (sigBypassLevel >= Constants.SIGBYPASS_LV_PM_OPENAT) {
             String cacheApkPath = null;
             try (ZipFile sourceFile = new ZipFile(context.getPackageResourcePath())) {
@@ -300,13 +305,86 @@ public class SigBypass {
                 }
             }
             if (cacheApkPath != null && new File(cacheApkPath).exists()) {
-                org.matrix.vector.nativebridge.SigBypass.enableOpenatHook(context.getPackageResourcePath(), cacheApkPath);
+                String origPath = context.getPackageResourcePath();
+                if (sigBypassLevel == Constants.SIGBYPASS_LV_STEALTH) {
+                    boolean ok = org.matrix.vector.nativebridge.SigBypass.enableStealthRedirect(origPath, cacheApkPath);
+                    if (!ok) {
+                        XLog.w(TAG, "Stealth GOT redirect unavailable; falling back to openat hook");
+                        org.matrix.vector.nativebridge.SigBypass.enableOpenatHook(origPath, cacheApkPath);
+                    }
+                } else if (sigBypassLevel >= Constants.SIGBYPASS_LV_SECCOMP) {
+                    boolean ok = org.matrix.vector.nativebridge.SigBypass.enableSeccompRedirect(origPath, cacheApkPath);
+                    if (!ok) {
+                        XLog.w(TAG, "Seccomp redirect unavailable; falling back to openat + svc redirect");
+                        org.matrix.vector.nativebridge.SigBypass.enableOpenatHook(origPath, cacheApkPath);
+                        org.matrix.vector.nativebridge.SigBypass.enableSvcRedirect();
+                    }
+                } else {
+                    org.matrix.vector.nativebridge.SigBypass.enableOpenatHook(origPath, cacheApkPath);
+                    if (sigBypassLevel >= Constants.SIGBYPASS_LV_PM_OPENAT_SVC) {
+                        // Reuses the apk paths enableOpenatHook just recorded; must run after it.
+                        org.matrix.vector.nativebridge.SigBypass.enableSvcRedirect();
+                    }
+                }
             }
         }
+    }
 
-        if (sigBypassLevel >= Constants.SIGBYPASS_LV_PM_OPENAT_SVC) {
-            // Reuses the apk paths enableOpenatHook just recorded; must run after it.
-            org.matrix.vector.nativebridge.SigBypass.enableSvcRedirect();
+    /**
+     * Level 6 (Neon): proxies {@code ActivityThread.sPackageManager} (and {@code mPM} on the
+     * context's PackageManager) so {@code getPackageInfo} and {@code hasSigningCertificate}
+     * results are normalized at the IPackageManager binder boundary.
+     */
+    private static void hookActivityThreadPackageManager(Context context) {
+        try {
+            Class<?> atClass = Class.forName("android.app.ActivityThread");
+            Object realPm = XposedHelpers.getStaticObjectField(atClass, "sPackageManager");
+            if (realPm == null) {
+                realPm = XposedHelpers.callStaticMethod(atClass, "getPackageManager");
+            }
+            if (realPm == null) return;
+            Class<?> ipmInterface = Class.forName("android.content.pm.IPackageManager");
+            Object basePm = realPm;
+            String self = context.getPackageName();
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    ipmInterface.getClassLoader(),
+                    new Class<?>[]{ipmInterface},
+                    (p, method, args) -> {
+                        Object res = method.invoke(basePm, args);
+                        String mName = method.getName();
+                        if (res instanceof PackageInfo info && "getPackageInfo".equals(mName)) {
+                            replaceSignature(context, info);
+                        } else if ("hasSigningCertificate".equals(mName)
+                                && Boolean.FALSE.equals(res) && args != null) {
+                            byte[] presented = null;
+                            int type = 0;
+                            String pkg = null;
+                            for (Object a : args) {
+                                if (a instanceof byte[]) presented = (byte[]) a;
+                                else if (a instanceof String) pkg = (String) a;
+                                else if (a instanceof Integer) type = (Integer) a;
+                            }
+                            if (presented != null && (pkg == null || pkg.equals(self))) {
+                                String replacement = signatures.get(self);
+                                if (replacement != null) {
+                                    byte[] original = new Signature(replacement).toByteArray();
+                                    byte[] expected = type == 1 ? sha256(original) : original;
+                                    if (expected != null && java.security.MessageDigest.isEqual(expected, presented)) {
+                                        return Boolean.TRUE;
+                                    }
+                                }
+                            }
+                        }
+                        return res;
+                    });
+            XposedHelpers.setStaticObjectField(atClass, "sPackageManager", proxy);
+            try {
+                XposedHelpers.setObjectField(context.getPackageManager(), "mPM", proxy);
+            } catch (Throwable ignored) {
+            }
+            XLog.d(TAG, "Neon IPackageManager proxy armed for `" + self + "`");
+        } catch (Throwable t) {
+            XLog.d(TAG, "hookActivityThreadPackageManager skipped: " + t.getMessage());
         }
     }
 }

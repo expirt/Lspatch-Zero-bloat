@@ -113,9 +113,12 @@ data class PatchRequest(
     val crashDebugger: Boolean = false,
     val newPackageName: String? = null,
     val accessibilityDummy: Boolean = false,
+    val notificationListenerDummy: Boolean = false,
     val customIconPath: String? = null,
     val featuresJson: String? = null,
     val embeddedBackupPath: String? = null,
+    val speedProfileCompile: Boolean = false,
+    val liveMemoryEditor: Boolean = false,
     val origin: PatchOrigin = PatchOrigin.New,
 ) {
     val packageName: String get() = target.packageName

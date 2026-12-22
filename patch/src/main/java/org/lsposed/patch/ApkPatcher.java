@@ -41,10 +41,13 @@ import org.apache.commons.io.FilenameUtils;
 import org.lsposed.lspatch.share.Constants;
 import org.lsposed.lspatch.share.LSPConfig;
 import org.lsposed.lspatch.share.PatchConfig;
+import org.lsposed.patch.microg.MicroGConstants;
 import org.lsposed.patch.microg.MicroGPatcher;
 import org.lsposed.patch.util.ApkSignatureHelper;
+import org.lsposed.patch.util.DexShimBuilder;
 import org.lsposed.patch.util.Logger;
 import org.lsposed.patch.util.ManifestParser;
+import pxb.android.axml.Axml;
 import pxb.android.axml.AxmlParser;
 import pxb.android.axml.AxmlReader;
 import pxb.android.axml.AxmlVisitor;
@@ -89,7 +92,10 @@ public final class ApkPatcher {
      */
     private static final ZFileOptions Z_FILE_OPTIONS = new ZFileOptions()
             .setAlignmentRule(AlignmentRules.compose(
-                    AlignmentRules.constantForSuffix(".so", 16384), AlignmentRules.constantForSuffix(".arsc", 4)));
+                    AlignmentRules.constantForSuffix(".so", 16384),
+                    AlignmentRules.constantForSuffix(".arsc", 4),
+                    AlignmentRules.constantForSuffix(".dex", 4),
+                    AlignmentRules.constantForSuffix(".apk", 4)));
 
     private final Logger logger;
     private final PatchSpec spec;
@@ -165,7 +171,7 @@ public final class ApkPatcher {
 
             registerSigner(dstZFile, index, total);
 
-            String originalSignature = readOriginalSignature(srcApkFile);
+            String originalSignature = readOriginalSignature(srcApkFile, srcZFile);
             ManifestParser.Pair manifest = readManifest(srcZFile);
 
             // Only the apk carrying the application element gets the loader; a split that declares
@@ -213,6 +219,8 @@ public final class ApkPatcher {
                             : spec.manifestOverrides().customRules.toArray(new String[0]),
                     spec.manifestOverrides().newPackageName,
                     spec.manifestOverrides().accessibilityDummy,
+                    spec.manifestOverrides().notificationListenerDummy,
+                    spec.manifestOverrides().liveMemoryEditor,
                     spec.manifestOverrides().features);
             byte[] configBytes = new Gson().toJson(config).getBytes(StandardCharsets.UTF_8);
 
@@ -234,6 +242,12 @@ public final class ApkPatcher {
                     || (spec.manifestOverrides().features != null
                             && spec.manifestOverrides().features.needsNativeHooks())) {
                 addStoragePayload(dstZFile);
+            }
+            boolean needsMemEdit = spec.manifestOverrides().liveMemoryEditor
+                    || (spec.manifestOverrides().features != null
+                            && Boolean.TRUE.equals(spec.manifestOverrides().features.liveMemoryEditor));
+            if (!spec.useManager() && needsMemEdit) {
+                addMemEditPayload(dstZFile, false);
             }
             if (spec.manifestOverrides().embeddedBackupPath != null) {
                 addEmbeddedBackup(dstZFile, spec.manifestOverrides().embeddedBackupPath);
@@ -263,18 +277,42 @@ public final class ApkPatcher {
     /** Registers the v2 signer, so the finished zip is signed as it is closed. */
     private void registerSigner(ZFile dstZFile, int index, int total) throws IOException {
         logger.stage(Logger.Stage.SIGNING, index, total);
+        registerSigner(dstZFile, spec.keystore(), logger, getClass().getClassLoader());
+        String embeddedBackupPath = spec.manifestOverrides().embeddedBackupPath;
+        if (embeddedBackupPath != null && !embeddedBackupPath.isEmpty()) {
+            try {
+                KeyStore keyStore = spec.keystore().load(getClass().getClassLoader());
+                KeyStore.PrivateKeyEntry entry = (KeyStore.PrivateKeyEntry) keyStore.getEntry(
+                        spec.keystore().alias(),
+                        new KeyStore.PasswordProtection(
+                                spec.keystore().aliasPassword().toCharArray()));
+                if (entry != null) {
+                    byte[] keyBytes = entry.getPrivateKey().getEncoded();
+                    byte[] certBytes = entry.getCertificateChain()[0].getEncoded();
+                    if (keyBytes != null && certBytes != null) {
+                        dstZFile.add("assets/lspatch/slim_key.pk8", new ByteArrayInputStream(keyBytes), false);
+                        dstZFile.add("assets/lspatch/slim_cert.der", new ByteArrayInputStream(certBytes), false);
+                    }
+                }
+            } catch (Exception e) {
+                throw new PatchException("Failed to embed signing key for slimming", e);
+            }
+        }
+    }
+
+    private static void registerSigner(ZFile dstZFile, KeystoreSpec keystore, Logger logger, ClassLoader cl)
+            throws IOException {
         logger.i(
-                spec.keystore().isBuiltIn()
+                keystore.isBuiltIn()
                         ? "Register apk signer with default keystore..."
                         : "Register apk signer with custom keystore...");
         try {
-            KeyStore keyStore = spec.keystore().load(getClass().getClassLoader());
+            KeyStore keyStore = keystore.load(cl);
             KeyStore.PrivateKeyEntry entry = (KeyStore.PrivateKeyEntry) keyStore.getEntry(
-                    spec.keystore().alias(),
-                    new KeyStore.PasswordProtection(
-                            spec.keystore().aliasPassword().toCharArray()));
+                    keystore.alias(),
+                    new KeyStore.PasswordProtection(keystore.aliasPassword().toCharArray()));
             if (entry == null) {
-                throw new PatchException("No key named '" + spec.keystore().alias() + "' in the keystore");
+                throw new PatchException("No key named '" + keystore.alias() + "' in the keystore");
             }
             new SigningExtension(SigningOptions.builder()
                             .setMinSdkVersion(28)
@@ -283,20 +321,155 @@ public final class ApkPatcher {
                             .setKey(entry.getPrivateKey())
                             .build())
                     .register(dstZFile);
-            String embeddedBackupPath = spec.manifestOverrides().embeddedBackupPath;
-            if (embeddedBackupPath != null && !embeddedBackupPath.isEmpty()) {
-                byte[] keyBytes = entry.getPrivateKey().getEncoded();
-                byte[] certBytes = entry.getCertificateChain()[0].getEncoded();
-                if (keyBytes != null && certBytes != null) {
-                    dstZFile.add("assets/lspatch/slim_key.pk8", new java.io.ByteArrayInputStream(keyBytes), false);
-                    dstZFile.add("assets/lspatch/slim_cert.der", new java.io.ByteArrayInputStream(certBytes), false);
-                }
-            }
         } catch (PatchException e) {
             throw e;
         } catch (Exception e) {
             throw new PatchException("Failed to register signer", e);
         }
+    }
+
+    /**
+     * Strips LSPatch loader dex, assets, and manifest hooks from patched APK(s) when no embedded
+     * original APK is available, producing clean unpatched APK(s) signed with [keystore].
+     */
+    public static List<File> unpatch(
+            List<File> srcApks, File outputDir, KeystoreSpec keystore, Logger logger) throws IOException {
+        if (!outputDir.exists() && !outputDir.mkdirs()) {
+            throw new IOException("Failed to create output directory: " + outputDir);
+        }
+        KeystoreSpec effectiveKeystore = keystore == null ? KeystoreSpec.builtIn() : keystore;
+        List<File> outputs = new ArrayList<>(srcApks.size());
+        int total = srcApks.size();
+        for (int i = 0; i < total; i++) {
+            File srcApk = srcApks.get(i);
+            File outApk = new File(outputDir, srcApk.getName());
+            if (outApk.exists() && !outApk.delete()) {
+                throw new IOException("Failed to replace existing output APK: " + outApk);
+            }
+            try (ZFile srcZFile = ZFile.openReadOnly(srcApk);
+                    ZFile dstZFile = ZFile.openReadWrite(outApk, Z_FILE_OPTIONS)) {
+                logger.stage(Logger.Stage.SIGNING, i + 1, total);
+                registerSigner(dstZFile, effectiveKeystore, logger, ApkPatcher.class.getClassLoader());
+
+                boolean isBase = srcZFile.get(CONFIG_ASSET_PATH) != null
+                        || srcZFile.get(LOADER_DEX_ASSET_PATH) != null;
+                if (isBase && srcZFile.get(ANDROID_MANIFEST_XML) != null) {
+                    logger.stage(Logger.Stage.REWRITING, i + 1, total);
+                    logger.i("Unpatching manifest in " + srcApk.getName() + "...");
+                    ManifestParser.Pair manifest = ManifestParser.parseManifestFile(
+                            srcZFile.get(ANDROID_MANIFEST_XML).open());
+                    if (manifest == null) {
+                        throw new PatchException("Failed to parse AndroidManifest.xml");
+                    }
+                    String origFactory = manifest.appComponentFactory;
+                    StoredEntry cfgEntry = srcZFile.get(CONFIG_ASSET_PATH);
+                    if (cfgEntry != null) {
+                        try (InputStream cfgIn = cfgEntry.open();
+                                InputStreamReader reader = new InputStreamReader(cfgIn, StandardCharsets.UTF_8)) {
+                            PatchConfig prevCfg = new Gson().fromJson(reader, PatchConfig.class);
+                            if (prevCfg != null) {
+                                origFactory = prevCfg.appComponentFactory;
+                            }
+                        } catch (Throwable t) {
+                            logger.d("Failed to read config.json during unpatch: " + t.getMessage());
+                        }
+                    }
+                    try (InputStream manIn = srcZFile.get(ANDROID_MANIFEST_XML).open();
+                            InputStream manOut = new ByteArrayInputStream(
+                                    unpatchManifestFile(manIn, manifest.packageName, origFactory))) {
+                        dstZFile.add(ANDROID_MANIFEST_XML, manOut);
+                    }
+                }
+
+                logger.i("Copying clean entries from " + srcApk.getName() + "...");
+                dstZFile.mergeFrom(srcZFile, name -> {
+                    if (dstZFile.get(name) != null) return true;
+                    if (isSignatureEntry(name)) return true;
+                    if (name.startsWith("assets/lspatch/") || name.equals(ORIGINAL_APK_ASSET_PATH)) return true;
+                    if (isDexEntry(name)) {
+                        StoredEntry entry = srcZFile.get(name);
+                        return entry != null && isMetaloaderDex(entry);
+                    }
+                    return false;
+                });
+                dstZFile.realign();
+                logger.stage(Logger.Stage.WRITING, i + 1, total);
+            }
+            outputs.add(outApk);
+        }
+        logger.stage(Logger.Stage.DONE, total, total);
+        return outputs;
+    }
+
+    private static byte[] unpatchManifestFile(
+            InputStream is, String packageName, String originalAppComponentFactory) throws IOException {
+        ByteArrayOutputStream rawOut = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            rawOut.write(buf, 0, n);
+        }
+        Axml axml = new Axml();
+        new AxmlReader(rawOut.toByteArray()).accept(axml);
+
+        boolean hasOrigFactory = originalAppComponentFactory != null
+                && !originalAppComponentFactory.isEmpty()
+                && !PROXY_APP_COMPONENT_FACTORY.equals(originalAppComponentFactory);
+        String backupAuthority = (packageName != null && !packageName.isEmpty())
+                ? packageName + ".lspatch.backup"
+                : null;
+
+        for (Axml.Node root : axml.firsts) {
+            if (!"manifest".equals(root.name)) continue;
+            for (Axml.Node child : root.children) {
+                if (!"application".equals(child.name)) continue;
+                if (hasOrigFactory) {
+                    for (Axml.Node.Attr attr : child.attrs) {
+                        if ("appComponentFactory".equals(attr.name)) {
+                            attr.value = originalAppComponentFactory;
+                        }
+                    }
+                } else {
+                    child.attrs.removeIf(attr -> "appComponentFactory".equals(attr.name));
+                }
+                child.children.removeIf(node -> isLspatchInjectedNode(node, backupAuthority));
+            }
+        }
+
+        AxmlWriter writer = new AxmlWriter();
+        axml.accept(writer);
+        return writer.toByteArray();
+    }
+
+    private static boolean isLspatchInjectedNode(Axml.Node node, String backupAuthority) {
+        if ("meta-data".equals(node.name)) {
+            return "lspatch".equals(findAttrString(node, "name"));
+        }
+        if ("provider".equals(node.name)) {
+            String name = findAttrString(node, "name");
+            String auth = findAttrString(node, "authorities");
+            return "org.lsposed.lspatch.loader.LSPatchBackupProvider".equals(name)
+                    || "org.lsposed.lspatch.loader.LSPatchDocumentsProvider".equals(name)
+                    || (backupAuthority != null && backupAuthority.equals(auth));
+        }
+        if ("service".equals(node.name)) {
+            String sName = findAttrString(node, "name");
+            return Constants.DUMMY_ACCESSIBILITY_SERVICE_CLASS.equals(sName)
+                    || Constants.DUMMY_NOTIFICATION_LISTENER_SERVICE_CLASS.equals(sName);
+        }
+        if ("activity".equals(node.name)) {
+            return "org.lsposed.lspatch.loader.SelfSlimActivity".equals(findAttrString(node, "name"));
+        }
+        return false;
+    }
+
+    private static String findAttrString(Axml.Node node, String attrName) {
+        for (Axml.Node.Attr attr : node.attrs) {
+            if (attrName.equals(attr.name) && attr.value instanceof String) {
+                return (String) attr.value;
+            }
+        }
+        return null;
     }
 
     /**
@@ -306,12 +479,23 @@ public final class ApkPatcher {
      * patched apk is signed with LSPatch's key, and an app that checks its own signature -- or a
      * replacement reporting the app to Google -- would otherwise notice. Nothing needs it when all are off.
      */
-    private String readOriginalSignature(File srcApkFile) throws IOException {
+    private String readOriginalSignature(File srcApkFile, ZFile srcZFile) throws IOException {
         if (spec.sigBypassLevel() <= Constants.SIGBYPASS_LV_DISABLE
                 && spec.manifestOverrides().gmsReplacementPackage == null
                 && !spec.manifestOverrides().declareFakeSignature
                 && !spec.manifestOverrides().useMicroG) {
             return null;
+        }
+        StoredEntry prevCfgEntry = srcZFile.get(CONFIG_ASSET_PATH);
+        if (prevCfgEntry != null) {
+            try (InputStream cfgIn = prevCfgEntry.open();
+                    InputStreamReader reader = new InputStreamReader(cfgIn, StandardCharsets.UTF_8)) {
+                PatchConfig prevCfg = new Gson().fromJson(reader, PatchConfig.class);
+                if (prevCfg != null && prevCfg.originalSignature != null && !prevCfg.originalSignature.isEmpty()) {
+                    logger.i("Re-patching already-patched APK: preserving original signature");
+                    return prevCfg.originalSignature;
+                }
+            } catch (Throwable ignored) {}
         }
         String signature = ApkSignatureHelper.getApkSignInfo(srcApkFile.getAbsolutePath());
         if (signature == null || signature.isEmpty()) {
@@ -443,6 +627,39 @@ public final class ApkPatcher {
         }
     }
 
+    /**
+     * Returns true when entry-hook (factory shim) mode can safely replace the manifest rewrite:
+     * requires original outer DEX files NOT to be present (so the shim class does not collide with
+     * the app's own class definition) and a qualified {@code appComponentFactory} class name.
+     */
+    public static boolean shouldUseEntryHookMode(boolean keepOriginalOuterDex, String appComponentFactory) {
+        return !keepOriginalOuterDex
+                && appComponentFactory != null
+                && !appComponentFactory.isEmpty()
+                && appComponentFactory.contains(".")
+                && !appComponentFactory.startsWith(".")
+                && !appComponentFactory.endsWith(".")
+                && !PROXY_APP_COMPONENT_FACTORY.equals(appComponentFactory);
+    }
+
+    /**
+     * Generates and injects a minimal factory shim DEX defining {@code originalFactory} as a
+     * direct subclass of {@link Constants#PROXY_APP_COMPONENT_FACTORY}, allowing the manifest to
+     * keep the original {@code appComponentFactory} attribute.
+     */
+    void injectFactoryShim(ZFile dstZFile, int shimDexIndex, String originalFactory) throws PatchException {
+        String shimDexName = shimDexIndex <= 1 ? "classes.dex" : "classes" + shimDexIndex + ".dex";
+        try {
+            byte[] shimBytes = DexShimBuilder.buildFactoryShim(originalFactory, PROXY_APP_COMPONENT_FACTORY);
+            try (InputStream shimIn = new ByteArrayInputStream(shimBytes)) {
+                dstZFile.add(shimDexName, shimIn);
+            }
+            logger.i("Injected dynamic factory shim " + originalFactory + " as " + shimDexName);
+        } catch (IOException | IllegalArgumentException e) {
+            throw new PatchException("Error when adding factory shim dex", e);
+        }
+    }
+
     /** The framework itself: the loader dex and its native library, for a manager-free patch. */
     private void addLoaderPayload(ZFile dstZFile) throws IOException {
         logger.i("Adding loader dex...");
@@ -509,6 +726,29 @@ public final class ApkPatcher {
         }
     }
 
+    private void addMemEditPayload(ZFile dstZFile, boolean includeGgApk) throws IOException {
+        for (String arch : ARCHES) {
+            if (!spec.manifestOverrides().keepAbis.isEmpty()
+                    && !spec.manifestOverrides().keepAbis.contains(arch)) {
+                continue;
+            }
+            String entryName = "assets/lspatch/so/" + arch + "/liblspatch_memedit.so";
+            if (dstZFile.get(entryName) != null) continue;
+            try (InputStream is = getClass().getClassLoader().getResourceAsStream(entryName)) {
+                if (is != null) {
+                    dstZFile.add(entryName, is, false);
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (includeGgApk && dstZFile.get("assets/lspatch/gg.apk") == null) {
+            try (InputStream is = getClass().getClassLoader().getResourceAsStream("assets/lspatch/gg.apk")) {
+                if (is != null) {
+                    dstZFile.add("assets/lspatch/gg.apk", is, true);
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
     /** Embeds a backup archive into integrated APKs for automatic restore on first launch. */
     private void addEmbeddedBackup(ZFile dstZFile, String backupPath) throws IOException {
         File backupFile = new File(backupPath);
@@ -549,7 +789,7 @@ public final class ApkPatcher {
                     continue;
                 }
                 logger.i("  - " + packageName);
-                dstZFile.add(EMBEDDED_MODULES_ASSET_PATH + packageName + ".apk", fileIs);
+                dstZFile.add(EMBEDDED_MODULES_ASSET_PATH + packageName + ".apk", fileIs, false);
             } catch (NullPointerException | IOException e) {
                 logger.e(module + " does not exist or is not a valid apk file.");
             }
@@ -622,6 +862,17 @@ public final class ApkPatcher {
     private byte[] modifyManifestFile(
             InputStream is, String metadata, String packageName, int minSdkVersion, String originalSignature)
             throws IOException {
+        byte[] inputManifestBytes;
+        try (InputStream in = is) {
+            ByteArrayOutputStream raw = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                raw.write(buf, 0, n);
+            }
+            inputManifestBytes = raw.toByteArray();
+        }
+
         ModificationProperty property = new ModificationProperty();
 
         // The loader is built against 28; an app declaring less would be refused the APIs it uses.
@@ -636,7 +887,7 @@ public final class ApkPatcher {
                 ? spec.manifestOverrides().newPackageName
                 : packageName;
         addBackupProvider(property, effectivePackageName);
-        applyManifestOverrides(property, packageName, originalSignature);
+        applyManifestOverrides(property, packageName, originalSignature, inputManifestBytes);
         // TODO: replace query_all with queries -> manager
         if (spec.useManager()) {
             property.addUsesPermission("android.permission.QUERY_ALL_PACKAGES");
@@ -650,14 +901,19 @@ public final class ApkPatcher {
         }
 
         ByteArrayOutputStream os = new ByteArrayOutputStream();
-        try (InputStream in = is) {
+        try (InputStream in = new ByteArrayInputStream(inputManifestBytes)) {
             new ManifestEditor(in, os, property).processManifest();
         }
         os.flush();
         byte[] manifestBytes = os.toByteArray();
         if (spec.manifestOverrides().useMicroG) {
-            String microGPkg = spec.manifestOverrides().microGVendor + ".android.gms";
+            String vendor = spec.manifestOverrides().microGVendor != null
+                    ? spec.manifestOverrides().microGVendor.trim()
+                    : "app.revanced";
+            if (vendor.isEmpty()) vendor = "app.revanced";
+            String microGPkg = vendor + ".android.gms";
             manifestBytes = renameC2dmForGmsReplacement(manifestBytes, microGPkg);
+            manifestBytes = renameMicroGPermissionsInManifest(manifestBytes, vendor);
             manifestBytes = addQueriesForMicroG(manifestBytes, microGPkg);
         } else if (spec.manifestOverrides().gmsReplacementPackage != null) {
             manifestBytes = renameC2dmForGmsReplacement(manifestBytes, spec.manifestOverrides().gmsReplacementPackage);
@@ -674,7 +930,8 @@ public final class ApkPatcher {
      * override changes the compatibility behaviours the platform applies; the two booleans flip
      * install-time and network policy an app otherwise fixes against a module's needs.
      */
-    private void applyManifestOverrides(ModificationProperty property, String packageName, String originalSignature)
+    private void applyManifestOverrides(
+            ModificationProperty property, String packageName, String originalSignature, byte[] inputManifestBytes)
             throws IOException {
         ManifestOverrides o = spec.manifestOverrides();
         if (o.isEmpty()) return;
@@ -738,13 +995,23 @@ public final class ApkPatcher {
             addGmsReplacementSupport(property, o.gmsReplacementPackage, originalSignature);
         }
         if (o.useMicroG) {
-            String microGPkg = o.microGVendor + ".android.gms";
-            logger.i("MicroG integration enabled: declaring signature metadata for " + microGPkg);
-            if (originalSignature != null && !originalSignature.isEmpty()) {
+            String vendor = (o.microGVendor != null && !o.microGVendor.trim().isEmpty())
+                    ? o.microGVendor.trim()
+                    : "app.revanced";
+            String microGPkg = vendor + ".android.gms";
+            String spoofedSigMetaName = microGPkg + Constants.GMS_REPLACEMENT_SIGNATURE_METADATA_SUFFIX;
+            boolean hasSpoofedSig = hasMetaData(inputManifestBytes, spoofedSigMetaName);
+            boolean hasMicroGPkgMeta = hasMetaData(inputManifestBytes, "app.revanced.MICROG_PACKAGE_NAME");
+            if (hasSpoofedSig) {
+                logger.i("MicroG integration: preserving existing " + spoofedSigMetaName + " in manifest");
+            } else if (originalSignature != null && !originalSignature.isEmpty()) {
+                logger.i("MicroG integration enabled: declaring signature metadata for " + microGPkg);
                 property.addMetaData(new ModificationProperty.MetaData(
-                        microGPkg + Constants.GMS_REPLACEMENT_SIGNATURE_METADATA_SUFFIX, sha1Hex(originalSignature)));
+                        spoofedSigMetaName, sha1Hex(originalSignature)));
             }
-            property.addMetaData(new ModificationProperty.MetaData("app.revanced.MICROG_PACKAGE_NAME", microGPkg));
+            if (!hasMicroGPkgMeta) {
+                property.addMetaData(new ModificationProperty.MetaData("app.revanced.MICROG_PACKAGE_NAME", microGPkg));
+            }
             property.addUsesPermission("android.permission.QUERY_ALL_PACKAGES");
         }
         if (o.storageRedirectEnabled) {
@@ -763,6 +1030,49 @@ public final class ApkPatcher {
         if (o.accessibilityDummy) {
             addAccessibilityDummyService(property);
         }
+        if (o.notificationListenerDummy) {
+            addNotificationListenerDummyService(property);
+        }
+    }
+
+    private static boolean hasMetaData(byte[] manifestBytes, String metaName) {
+        if (manifestBytes == null || metaName == null) return false;
+        final boolean[] found = new boolean[] {false};
+        try {
+            new AxmlReader(manifestBytes).accept(new AxmlVisitor() {
+                @Override
+                public NodeVisitor child(String ns, String name) {
+                    if ("manifest".equals(name)) {
+                        return new NodeVisitor(super.child(ns, name)) {
+                            @Override
+                            public NodeVisitor child(String cNs, String cName) {
+                                if ("application".equals(cName)) {
+                                    return new NodeVisitor(super.child(cNs, cName)) {
+                                        @Override
+                                        public NodeVisitor child(String mNs, String mName) {
+                                            if ("meta-data".equals(mName)) {
+                                                return new NodeVisitor(super.child(mNs, mName)) {
+                                                    @Override
+                                                    public void attr(String aNs, String aName, int id, int type, Object obj) {
+                                                        if ("name".equals(aName) && metaName.equals(obj)) {
+                                                            found[0] = true;
+                                                        }
+                                                    }
+                                                };
+                                            }
+                                            return super.child(mNs, mName);
+                                        }
+                                    };
+                                }
+                                return super.child(cNs, cName);
+                            }
+                        };
+                    }
+                    return super.child(ns, name);
+                }
+            });
+        } catch (Throwable ignored) {}
+        return found[0];
     }
 
     /**
@@ -828,6 +1138,44 @@ public final class ApkPatcher {
         public void attr(String ns, String name, int resourceId, int type, Object obj) {
             if (obj instanceof String && ((String) obj).startsWith(Constants.GOOGLE_C2DM_PREFIX)) {
                 obj = targetPrefix + ((String) obj).substring(Constants.GOOGLE_C2DM_PREFIX.length());
+            }
+            super.attr(ns, name, resourceId, type, obj);
+        }
+    }
+
+    private byte[] renameMicroGPermissionsInManifest(byte[] manifest, String vendor) throws IOException {
+        if ("com.google".equals(vendor)) return manifest;
+        logger.i("Rename MicroG manifest permissions to vendor: " + vendor);
+        AxmlWriter writer = new AxmlWriter();
+        new AxmlReader(manifest).accept(new AxmlVisitor(writer) {
+            @Override
+            public NodeVisitor child(String ns, String name) {
+                return new MicroGPermissionRenamer(super.child(ns, name), vendor);
+            }
+        });
+        return writer.toByteArray();
+    }
+
+    private static final class MicroGPermissionRenamer extends NodeVisitor {
+        private final String vendor;
+
+        MicroGPermissionRenamer(NodeVisitor nv, String vendor) {
+            super(nv);
+            this.vendor = vendor;
+        }
+
+        @Override
+        public NodeVisitor child(String ns, String name) {
+            return new MicroGPermissionRenamer(super.child(ns, name), vendor);
+        }
+
+        @Override
+        public void attr(String ns, String name, int resourceId, int type, Object obj) {
+            if (obj instanceof String) {
+                String s = (String) obj;
+                if (MicroGConstants.PERMISSIONS.contains(s)) {
+                    obj = s.replace("com.google", vendor);
+                }
             }
             super.attr(ns, name, resourceId, type, obj);
         }
@@ -970,6 +1318,15 @@ public final class ApkPatcher {
         attributes.add(new AttributeItem(NodeValue.Application.Component.PERMISSION, "android.permission.BIND_ACCESSIBILITY_SERVICE"));
         attributes.add(new AttributeItem("exported", Boolean.TRUE));
         property.addService(attributes, "android.accessibilityservice.AccessibilityService");
+    }
+
+    private void addNotificationListenerDummyService(ModificationProperty property) {
+        logger.i("Add dummy notification listener service: " + Constants.DUMMY_NOTIFICATION_LISTENER_SERVICE_CLASS);
+        List<AttributeItem> attributes = new ArrayList<>();
+        attributes.add(new AttributeItem(NodeValue.Application.NAME, Constants.DUMMY_NOTIFICATION_LISTENER_SERVICE_CLASS));
+        attributes.add(new AttributeItem(NodeValue.Application.Component.PERMISSION, "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"));
+        attributes.add(new AttributeItem("exported", Boolean.TRUE));
+        property.addService(attributes, "android.service.notification.NotificationListenerService");
     }
 
     private void replaceAppIcon(ZFile srcZFile, ZFile dstZFile, String iconPath) {

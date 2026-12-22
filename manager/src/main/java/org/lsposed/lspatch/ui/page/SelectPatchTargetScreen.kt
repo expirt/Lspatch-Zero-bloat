@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -247,30 +248,63 @@ fun SelectPatchTargetScreen(navigator: Navigator) {
                     // An app already patched by LSPatch has nothing to patch here: it is shown for
                     // context but dimmed and not selectable — it is managed from its own page instead.
                     val patched = app.isLSPatched
-                    PackageRow(
-                        icon = {
-                            AppIcon(
-                                applicationInfo = app.app,
-                                contentDescription = app.label,
-                                size = 44.dp,
-                                modifier = Modifier.clip(RoundedCornerShape(10.dp)),
-                            )
-                        },
-                        label = app.label,
-                        packageName = app.app.packageName,
-                        modifier =
-                            if (patched) Modifier.alpha(0.38f) else Modifier.clickable { commit(newRequestFor(app)) },
-                        additionalContent =
-                            if (patched) {
-                                {
-                                    Text(
-                                        text = stringResource(R.string.patch_target_already_patched),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            } else null,
-                    )
+                    val isPairip = !patched && (app.app.packageName in viewModel.pairipPackages)
+                    androidx.compose.material3.Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = RoundedCornerShape(24.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
+                    ) {
+                        PackageRow(
+                            icon = {
+                                AppIcon(
+                                    applicationInfo = app.app,
+                                    contentDescription = app.label,
+                                    size = 44.dp,
+                                    modifier = Modifier.clip(RoundedCornerShape(12.dp)),
+                                )
+                            },
+                            label = app.label,
+                            packageName = app.app.packageName,
+                            modifier =
+                                if (patched) Modifier.alpha(0.55f) else Modifier.clickable { commit(newRequestFor(app)) },
+                            additionalContent =
+                                if (patched) {
+                                    {
+                                        androidx.compose.material3.Surface(
+                                            color = org.lsposed.lspatch.ui.theme.StatusSuccessContainer,
+                                            shape = RoundedCornerShape(9999.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.patch_target_already_patched),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = org.lsposed.lspatch.ui.theme.StatusOnSuccessContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                } else if (isPairip) {
+                                    {
+                                        androidx.compose.material3.Surface(
+                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            shape = RoundedCornerShape(9999.dp),
+                                        ) {
+                                            Text(
+                                                text = "Pairip protected",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                } else null,
+                        )
+                    }
                 }
             }
         }

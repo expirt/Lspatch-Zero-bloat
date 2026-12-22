@@ -19,7 +19,7 @@ import android.os.RemoteException;
 import android.system.Os;
 import android.app.AppComponentFactory;
 import android.util.Log;
-import com.google.gson.Gson;
+import org.json.JSONObject;
 import dalvik.system.PathClassLoader;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -151,6 +151,7 @@ public class LSPApplication {
             IdentitySpoofer.installPreApp(context, activeFeatures);
             AntiDetection.install(context, activeFeatures, context.getPackageName());
             PermissionSpoofer.init(activeFeatures);
+            FontOverrider.install(context, activeFeatures, managerPackage);
         }
 
         // WARN: Since it uses `XResource`, the following class should not be initialized
@@ -174,6 +175,10 @@ public class LSPApplication {
         // ships, not to the framework, so there is nothing to hook before this point. Unconditional because it
         // does nothing unless the redirect armed, which keeps the choice read in one place.
         GmsRedirector.answerAvailabilityChecks(appLoadedApk.getClassLoader());
+        String activeGmsTarget = GmsRedirector.getTargetGms();
+        if (activeGmsTarget != null) {
+            MicroGAuthHooks.installCredentialHooks(appLoadedApk.getClassLoader(), activeGmsTarget);
+        }
 
         if (activeFeatures != null) {
             IdentitySpoofer.installAppHooks(appLoadedApk.getClassLoader(), activeFeatures);
@@ -188,6 +193,14 @@ public class LSPApplication {
             SSLUnpinning.install(context, appLoadedApk.getClassLoader());
         }
 
+        boolean lmeEnabled = config.optBoolean("liveMemoryEditor", false);
+        if (activeFeatures != null && activeFeatures.liveMemoryEditor != null) {
+            lmeEnabled = activeFeatures.liveMemoryEditor;
+        }
+        if (lmeEnabled) {
+            LiveMemoryEditor.install(context, service);
+        }
+
         // LSPatchDocumentsProvider and DummyAccessibilityService reside in meta-loader (base APK companion dex),
         // so they are already directly resolvable by appClassLoader without any ClassLoader bridging.
 
@@ -195,31 +208,43 @@ public class LSPApplication {
     }
 
     private static FeatureConfig resolveFeatures(Context context, String managerPackage) {
-        Gson gson = new Gson();
         File cacheFile = new File(new File(context.getNoBackupFilesDir(), "lspatch"), "features_cache.json");
 
         if (config.optBoolean("useManager")) {
-            String[] candidates = new String[] {
-                managerPackage, Constants.MANAGER_PACKAGE_NAME, "org.expirt.lspatch", "io.github.expirt.lspatch"
-            };
+            java.util.LinkedHashSet<String> candidates = new java.util.LinkedHashSet<>();
+            if (managerPackage != null && !managerPackage.isEmpty()) candidates.add(managerPackage);
+            if (Constants.MANAGER_PACKAGE_NAME != null && !Constants.MANAGER_PACKAGE_NAME.isEmpty()) {
+                candidates.add(Constants.MANAGER_PACKAGE_NAME);
+            }
+            candidates.add("org.expirt.lspatch");
+            candidates.add("io.github.expirt.lspatch");
             for (String pkg : candidates) {
-                if (pkg == null || pkg.isEmpty()) continue;
                 try {
                     Uri uri = Uri.parse("content://" + pkg + Constants.MANAGER_CONFIG_AUTHORITY_SUFFIX);
                     Bundle res = context.getContentResolver().call(uri, "getAppFeatures", context.getPackageName(), null);
                     if (res != null && res.containsKey("featuresJson")) {
                         String json = res.getString("featuresJson");
-                        if (json != null && !json.isEmpty()) {
+                        if (json == null || json.isEmpty()) {
                             try {
+                                if (cacheFile.exists()) cacheFile.delete();
+                            } catch (Throwable ignored) {}
+                            Log.i(TAG, "Manager cleared dynamic features (" + pkg + ")");
+                            break;
+                        }
+                        try {
+                            String existing = cacheFile.exists()
+                                    ? Files.readString(cacheFile.toPath(), StandardCharsets.UTF_8)
+                                    : null;
+                            if (!json.equals(existing)) {
                                 File parent = cacheFile.getParentFile();
                                 if (parent != null && !parent.exists()) parent.mkdirs();
                                 Files.writeString(cacheFile.toPath(), json, StandardCharsets.UTF_8);
-                            } catch (Throwable ignored) {}
-                            FeatureConfig fc = gson.fromJson(json, FeatureConfig.class);
-                            if (fc != null) {
-                                Log.i(TAG, "Loaded dynamic features from manager (" + pkg + ")");
-                                return fc;
                             }
+                        } catch (Throwable ignored) {}
+                        FeatureConfig fc = parseFeatureConfig(json);
+                        if (fc != null) {
+                            Log.i(TAG, "Loaded dynamic features from manager (" + pkg + ")");
+                            return fc;
                         }
                     }
                 } catch (Throwable ignored) {}
@@ -227,7 +252,7 @@ public class LSPApplication {
             if (cacheFile.exists()) {
                 try {
                     String cached = Files.readString(cacheFile.toPath(), StandardCharsets.UTF_8);
-                    FeatureConfig fc = gson.fromJson(cached, FeatureConfig.class);
+                    FeatureConfig fc = parseFeatureConfig(cached);
                     if (fc != null) {
                         Log.i(TAG, "Loaded dynamic features from local cache");
                         return fc;
@@ -239,12 +264,64 @@ public class LSPApplication {
         JSONObject embedded = config.optJSONObject("features");
         if (embedded != null) {
             try {
-                return gson.fromJson(embedded.toString(), FeatureConfig.class);
+                return parseFeatureConfig(embedded.toString());
             } catch (Throwable t) {
                 Log.w(TAG, "Failed to parse embedded features config", t);
             }
         }
         return null;
+    }
+
+    /**
+     * Parses FeatureConfig using framework org.json + reflection so loader.dex never collides
+     * with an app's own R8-shrunk com.google.gson classes.
+     */
+    private static FeatureConfig parseFeatureConfig(String json) {
+        if (json == null || json.isEmpty()) return null;
+        try {
+            JSONObject obj = new JSONObject(json);
+            FeatureConfig fc = new FeatureConfig();
+            for (java.lang.reflect.Field field : FeatureConfig.class.getFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                String name = field.getName();
+                if (!obj.has(name) || obj.isNull(name)) continue;
+                Class<?> t = field.getType();
+                try {
+                    if (t == boolean.class) {
+                        field.setBoolean(fc, obj.optBoolean(name));
+                    } else if (t == Boolean.class) {
+                        field.set(fc, Boolean.valueOf(obj.optBoolean(name)));
+                    } else if (t == int.class) {
+                        field.setInt(fc, obj.optInt(name));
+                    } else if (t == Integer.class) {
+                        field.set(fc, Integer.valueOf(obj.optInt(name)));
+                    } else if (t == long.class) {
+                        field.setLong(fc, obj.optLong(name));
+                    } else if (t == Long.class) {
+                        field.set(fc, Long.valueOf(obj.optLong(name)));
+                    } else if (t == double.class) {
+                        field.setDouble(fc, obj.optDouble(name));
+                    } else if (t == Double.class) {
+                        field.set(fc, Double.valueOf(obj.optDouble(name)));
+                    } else if (t == String.class) {
+                        field.set(fc, obj.optString(name, null));
+                    } else if (t == String[].class) {
+                        org.json.JSONArray arr = obj.optJSONArray(name);
+                        if (arr != null) {
+                            String[] out = new String[arr.length()];
+                            for (int i = 0; i < arr.length(); i++) {
+                                out[i] = arr.optString(i, null);
+                            }
+                            field.set(fc, out);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+            return fc;
+        } catch (Throwable t) {
+            Log.w(TAG, "parseFeatureConfig failed", t);
+            return null;
+        }
     }
 
     /** The loader class the app's class loader must be taught to resolve for issue #65. */
@@ -293,14 +370,16 @@ public class LSPApplication {
                 XC_MethodHook serviceHook = new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        if (DUMMY_ACCESSIBILITY_SERVICE_CLASS.equals(param.args[1])) {
+                        String name = param.args.length > 1 ? String.valueOf(param.args[1]) : null;
+                        if (DUMMY_ACCESSIBILITY_SERVICE_CLASS.equals(name)
+                                || Constants.DUMMY_NOTIFICATION_LISTENER_SERVICE_CLASS.equals(name)) {
                             try {
-                                Class<?> serviceClass = loaderClassLoader.loadClass(DUMMY_ACCESSIBILITY_SERVICE_CLASS);
+                                Class<?> serviceClass = loaderClassLoader.loadClass(name);
                                 Object instance = serviceClass.getConstructor().newInstance();
                                 param.setResult(instance);
-                                Log.i(TAG, "Dummy accessibility service: instantiated via AppComponentFactory hook");
+                                Log.i(TAG, "Dummy service instantiated via AppComponentFactory hook: " + name);
                             } catch (Throwable t) {
-                                Log.e(TAG, "Failed to instantiate dummy accessibility service directly in hook", t);
+                                Log.e(TAG, "Failed to instantiate dummy service directly in hook: " + name, t);
                             }
                         }
                     }
@@ -473,6 +552,13 @@ public class LSPApplication {
         var gmsReplacementPackage = config.optString("gmsReplacementPackage", null);
         if (gmsReplacementPackage != null && !gmsReplacementPackage.isEmpty()) {
             GmsRedirector.activate(context, gmsReplacementPackage);
+        } else if (config.optBoolean("useMicroG")) {
+            String vendor = config.optString("microGVendor", "app.revanced").trim();
+            if (vendor.isEmpty()) vendor = "app.revanced";
+            GmsRedirector.activate(context, vendor + ".android.gms");
+        }
+        if (GmsRedirector.getTargetGms() != null) {
+            MicroGAuthHooks.install(context, GmsRedirector.getTargetGms());
         }
 
         boolean srEnabled = config.optBoolean("storageRedirectEnabled", false);

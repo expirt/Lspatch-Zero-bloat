@@ -15,11 +15,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.ExperimentalMaterial3AdaptiveNavigationSuiteApi
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
@@ -173,18 +191,21 @@ private fun LSPatchApp(navigator: Navigator, snackbarHostState: SnackbarHostStat
         if (floating && !editing) NavigationSuiteType.None
         else NavigationSuiteScaffoldDefaults.navigationSuiteType(currentWindowAdaptiveInfo())
 
+    val useSlidableBottomBar = atRoot && !editing && suiteType == NavigationSuiteType.NavigationBar
+    val effectiveSuiteType = if (useSlidableBottomBar) NavigationSuiteType.None else suiteType
+
     NavigationSuiteScaffold(
         state = suiteState,
-        navigationSuiteType = suiteType,
+        navigationSuiteType = effectiveSuiteType,
         navigationItems = {
             // Under None the NavigationSuite drops this slot with its container, so skipping it
             // says so rather than leaving a composable that never runs.
-            if (suiteType != NavigationSuiteType.None) {
+            if (effectiveSuiteType != NavigationSuiteType.None) {
                 PanelBar(
                     panels = navigator.panels,
                     current = navigator.currentTopLevel,
                     editing = editing,
-                    suiteType = suiteType,
+                    suiteType = effectiveSuiteType,
                     onSelect = { route -> navigator.switchTo(route) },
                     onEdit = { navigator.editingPanels = true },
                     onToggleHidden = { key, hidden -> navigator.setPanelHidden(key, hidden) },
@@ -196,9 +217,63 @@ private fun LSPatchApp(navigator: Navigator, snackbarHostState: SnackbarHostStat
             if (editing) PanelEditDone(onDone = { navigator.editingPanels = false })
         },
     ) {
-        // Single inset owner: each screen's own Scaffold consumes the status-bar inset
-        // (edge-to-edge), so nothing here re-applies it. The snackbar is overlaid.
-        Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            bottomBar = {
+                if (useSlidableBottomBar) {
+                    val visiblePanels = navigator.panels.visible
+                    val currentRoute = navigator.currentTopLevel
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        ) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val itemWidth = maxWidth / 4f
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                ) {
+                                    visiblePanels.forEach { dest ->
+                                        val selected = dest.route == currentRoute
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navigator.switchTo(dest.route) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            ),
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.icon,
+                                                    contentDescription = stringResource(dest.labelRes),
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = stringResource(dest.labelRes),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            modifier = Modifier.width(itemWidth),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        ) { bottomBarPadding ->
+            // Single inset owner: each screen's own Scaffold consumes the status-bar inset
+            // (edge-to-edge), so nothing here re-applies it. The snackbar is overlaid.
+            Box(Modifier.fillMaxSize().padding(bottomBarPadding)) {
             NavDisplay(
                 backStack = navigator.backStack,
                 onBack = { navigator.back() },
@@ -235,6 +310,7 @@ private fun LSPatchApp(navigator: Navigator, snackbarHostState: SnackbarHostStat
             // the log -- is down.
             ShizukuFailureDialog(onViewTrace = { trace -> navigator.go(LogTrace(trace)) })
         }
+        }
     }
 
     // After the scaffold on purpose. Back callbacks are dispatched last-registered-first and
@@ -257,6 +333,7 @@ private fun EntryProviderScope<NavKey>.registerRoutes(navigator: Navigator) {
     entry<TopLevelRoute.Manage> { ManageScreen(navigator) }
     entry<TopLevelRoute.Backup> { BackupScreen(navigator) }
     entry<TopLevelRoute.Cloud> { org.lsposed.lspatch.ui.page.CloudScreen(navigator) }
+    entry<TopLevelRoute.Files> { org.lsposed.lspatch.ui.page.FileManagerScreen(navigator) }
     entry<TopLevelRoute.Logs> { LogsScreen(navigator) }
     entry<org.lsposed.lspatch.ui.navigation.StorageDashboard> { org.lsposed.lspatch.ui.page.StorageDashboardScreen(onBack = { navigator.back() }) }
 

@@ -49,7 +49,7 @@ data class BackupScopes(
  */
 object BackupManager {
 
-    private fun authorityFor(packageName: String) =
+    internal fun authorityFor(packageName: String) =
         Uri.parse("content://$packageName${Constants.BACKUP_PROVIDER_AUTHORITY_SUFFIX}")
 
     private fun scopePrefs() = lspApp.getSharedPreferences("lspatch_backup_scopes", Context.MODE_PRIVATE)
@@ -307,6 +307,8 @@ object BackupManager {
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val cr = lspApp.contentResolver
+            GeminiBackupScanner.cleanupStaleTempZips()
+            val excludedSubpaths = GeminiBackupScanner.getExcludedSubpaths(packageName)
             val internalZip = File(lspApp.cacheDir, "bkp_tmp_int_${System.currentTimeMillis()}.zip")
             try {
                 var totalCount = 0
@@ -320,6 +322,9 @@ object BackupManager {
                         putParcelable("pfd", pfd)
                         if (!selectedInternalDirs.isNullOrEmpty()) {
                             putStringArrayList("includeDirs", ArrayList(selectedInternalDirs))
+                        }
+                        if (excludedSubpaths.isNotEmpty()) {
+                            putStringArrayList("excludeDirs", ArrayList(excludedSubpaths))
                         }
                     }
                     val res = pfd.use {
@@ -339,21 +344,28 @@ object BackupManager {
                     }
                 }
 
-                if (extTargets.isNotEmpty() || !wantInternal) {
+                if (extTargets.isNotEmpty() || !wantInternal || excludedSubpaths.isNotEmpty()) {
                     val buf = ByteArray(16384)
                     ZipOutputStream(FileOutputStream(destFile)).use { zos ->
                         if (wantInternal && internalZip.exists()) {
+                            var keptInternal = 0
                             ZipInputStream(FileInputStream(internalZip)).use { zis ->
                                 var entry = zis.nextEntry
                                 while (entry != null) {
-                                    zos.putNextEntry(ZipEntry(entry.name))
-                                    if (!entry.isDirectory) {
-                                        var len: Int
-                                        while (zis.read(buf).also { len = it } > 0) zos.write(buf, 0, len)
+                                    if (!GeminiBackupScanner.isExcluded(excludedSubpaths, entry.name)) {
+                                        zos.putNextEntry(ZipEntry(entry.name))
+                                        if (!entry.isDirectory) {
+                                            var len: Int
+                                            while (zis.read(buf).also { len = it } > 0) zos.write(buf, 0, len)
+                                            keptInternal++
+                                        }
+                                        zos.closeEntry()
                                     }
-                                    zos.closeEntry()
                                     entry = zis.nextEntry
                                 }
+                            }
+                            if (excludedSubpaths.isNotEmpty()) {
+                                totalCount = keptInternal
                             }
                         }
                         for (ext in extTargets) {
@@ -362,8 +374,9 @@ object BackupManager {
                             } else {
                                 "container/${ext.name}"
                             }
+                            if (GeminiBackupScanner.isExcluded(excludedSubpaths, prefix)) continue
                             if (ext.isDirectory) {
-                                totalCount += zipDirectory(ext, prefix, zos, buf)
+                                totalCount += zipDirectory(ext, prefix, zos, buf, excludedSubpaths)
                             } else if (ext.isFile) {
                                 zos.putNextEntry(ZipEntry(prefix))
                                 FileInputStream(ext).use { fis ->
@@ -401,6 +414,8 @@ object BackupManager {
             val cleanName = backupName.trim().ifBlank { defaultBackupName() }
             val fileName = if (cleanName.endsWith(".zip", ignoreCase = true)) cleanName else "$cleanName.zip"
 
+            GeminiBackupScanner.cleanupStaleTempZips()
+            val excludedSubpaths = GeminiBackupScanner.getExcludedSubpaths(packageName)
             val internalZip = File(lspApp.cacheDir, "bkp_internal_${System.currentTimeMillis()}.zip")
             val mergedZip = File(lspApp.cacheDir, "bkp_merged_${System.currentTimeMillis()}.zip")
 
@@ -416,6 +431,9 @@ object BackupManager {
                         putParcelable("pfd", pfd)
                         if (!selectedInternalDirs.isNullOrEmpty()) {
                             putStringArrayList("includeDirs", ArrayList(selectedInternalDirs))
+                        }
+                        if (excludedSubpaths.isNotEmpty()) {
+                            putStringArrayList("excludeDirs", ArrayList(excludedSubpaths))
                         }
                     }
                     val res = pfd.use {
@@ -436,23 +454,30 @@ object BackupManager {
                     }
                 }
 
-                val finalFile = if (extTargets.isNotEmpty() || !wantInternal) {
+                val finalFile = if (extTargets.isNotEmpty() || !wantInternal || excludedSubpaths.isNotEmpty()) {
                     val buf = ByteArray(16384)
                     ZipOutputStream(FileOutputStream(mergedZip)).use { zos ->
                         if (wantInternal && internalZip.exists()) {
+                            var keptInternal = 0
                             ZipInputStream(FileInputStream(internalZip)).use { zis ->
                                 var entry = zis.nextEntry
                                 while (entry != null) {
-                                    zos.putNextEntry(ZipEntry(entry.name))
-                                    if (!entry.isDirectory) {
-                                        var len: Int
-                                        while (zis.read(buf).also { len = it } > 0) {
-                                            zos.write(buf, 0, len)
+                                    if (!GeminiBackupScanner.isExcluded(excludedSubpaths, entry.name)) {
+                                        zos.putNextEntry(ZipEntry(entry.name))
+                                        if (!entry.isDirectory) {
+                                            var len: Int
+                                            while (zis.read(buf).also { len = it } > 0) {
+                                                zos.write(buf, 0, len)
+                                            }
+                                            keptInternal++
                                         }
+                                        zos.closeEntry()
                                     }
-                                    zos.closeEntry()
                                     entry = zis.nextEntry
                                 }
+                            }
+                            if (excludedSubpaths.isNotEmpty()) {
+                                totalCount = keptInternal
                             }
                         }
                         for (ext in extTargets) {
@@ -461,8 +486,9 @@ object BackupManager {
                             } else {
                                 "container/${ext.name}"
                             }
+                            if (GeminiBackupScanner.isExcluded(excludedSubpaths, prefix)) continue
                             if (ext.isDirectory) {
-                                totalCount += zipDirectory(ext, prefix, zos, buf)
+                                totalCount += zipDirectory(ext, prefix, zos, buf, excludedSubpaths)
                             } else if (ext.isFile) {
                                 zos.putNextEntry(ZipEntry(prefix))
                                 FileInputStream(ext).use { fis ->
@@ -487,6 +513,30 @@ object BackupManager {
                     finalFile.copyTo(destFile, overwrite = true)
                 } else {
                     val pkgDirUri = ensurePackageDir(lspApp, treeUri, packageName)
+                    val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                        treeUri,
+                        DocumentsContract.getDocumentId(pkgDirUri),
+                    )
+                    cr.query(
+                        childUri,
+                        arrayOf(
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        ),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        while (cursor.moveToNext()) {
+                            if (cursor.getString(1) == fileName) {
+                                val existingUri = DocumentsContract.buildDocumentUriUsingTree(
+                                    treeUri,
+                                    cursor.getString(0),
+                                )
+                                runCatching { DocumentsContract.deleteDocument(cr, existingUri) }
+                            }
+                        }
+                    }
                     val destUri = DocumentsContract.createDocument(cr, pkgDirUri, "application/zip", fileName)
                         ?: throw IllegalStateException("Could not create $fileName in backup folder")
 
@@ -634,13 +684,21 @@ object BackupManager {
             }
         }
 
-    private fun zipDirectory(dir: File, prefix: String, zos: ZipOutputStream, buf: ByteArray): Int {
+    private fun zipDirectory(
+        dir: File,
+        prefix: String,
+        zos: ZipOutputStream,
+        buf: ByteArray,
+        excludedSubpaths: Set<String> = emptySet(),
+    ): Int {
+        if (GeminiBackupScanner.isExcluded(excludedSubpaths, prefix)) return 0
         var count = 0
         val children = dir.listFiles() ?: return 0
         for (child in children) {
             val path = "$prefix/${child.name}"
+            if (GeminiBackupScanner.isExcluded(excludedSubpaths, path)) continue
             if (child.isDirectory) {
-                count += zipDirectory(child, path, zos, buf)
+                count += zipDirectory(child, path, zos, buf, excludedSubpaths)
             } else if (child.isFile) {
                 zos.putNextEntry(ZipEntry(path))
                 FileInputStream(child).use { fis ->

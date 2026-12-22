@@ -6,7 +6,12 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import androidx.core.os.BundleCompat
 import org.lsposed.lspatch.config.AppFeaturesStore
+import org.lsposed.lspatch.share.memedit.MemEditTargetInfo
+import java.io.File
 
 /**
  * Lightweight exported ContentProvider allowing Local-mode (dynamic) patched apps to fetch
@@ -25,8 +30,42 @@ class ManagerConfigProvider : ContentProvider() {
             val targetPkg = if (arg != null && pkgs?.contains(arg) == true) arg else pkgs?.firstOrNull()
             if (targetPkg != null) {
                 val json = AppFeaturesStore.getJson(targetPkg)
-                if (json != null) {
-                    return Bundle().apply { putString("featuresJson", json) }
+                return Bundle().apply { putString("featuresJson", json ?: "") }
+            }
+        } else if (method == "getCustomFontFd") {
+            val uid = Binder.getCallingUid()
+            val pkgs = ctx.packageManager.getPackagesForUid(uid)
+            val targetPkg = if (arg != null && pkgs?.contains(arg) == true) arg else pkgs?.firstOrNull()
+            if (targetPkg != null) {
+                val fc = AppFeaturesStore.get(targetPkg)
+                val path = fc?.customFontPath?.takeIf { fc.customFontEnabled && it.isNotBlank() }
+                if (path != null) {
+                    val file = File(path)
+                    if (file.exists() && file.isFile && file.canRead()) {
+                        return runCatching {
+                            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                            Bundle().apply {
+                                putParcelable("pfd", pfd)
+                                putString("fontStamp", "${file.lastModified()}_${file.length()}")
+                            }
+                        }.getOrElse { Bundle() }
+                    }
+                }
+            }
+        } else if (method == "registerMemEditAgent") {
+            val uid = Binder.getCallingUid()
+            val pid = Binder.getCallingPid()
+            extras?.classLoader = MemEditTargetInfo::class.java.classLoader
+            val agentBinder = extras?.getBinder("agent")
+            val info = extras?.let {
+                BundleCompat.getParcelable(it, "info", MemEditTargetInfo::class.java)
+            }
+            val ok = MemEditBridgeRegistry.registerAgent(uid, pid, info, agentBinder)
+            return Bundle().apply { putBoolean("ok", ok) }
+        } else if (method == "getMemEditRegistry") {
+            if (Binder.getCallingUid() == Process.myUid()) {
+                return Bundle().apply {
+                    putBinder("registry", MemEditBridgeRegistry.asBinder())
                 }
             }
         }

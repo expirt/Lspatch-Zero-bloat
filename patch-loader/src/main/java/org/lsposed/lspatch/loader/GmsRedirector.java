@@ -1,5 +1,7 @@
 package org.lsposed.lspatch.loader;
 
+import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -10,6 +12,11 @@ import android.util.Log;
 
 import org.lsposed.lspatch.loader.util.XLog;
 import org.lsposed.lspatch.share.Constants;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -42,6 +49,33 @@ public class GmsRedirector {
     private static final String REAL_GMS = Constants.REAL_GMS_PACKAGE_NAME;
 
     private static String targetGms = null;
+    private static String selfPackage = null;
+    private static PackageManager appPm = null;
+    private static final ConcurrentHashMap<String, Boolean> declaredActionCache = new ConcurrentHashMap<>();
+
+    private static Field actionField;
+    private static Field packageField;
+    private static Field componentField;
+    private static Field dataField;
+
+    static {
+        try {
+            actionField = Intent.class.getDeclaredField("mAction");
+            actionField.setAccessible(true);
+            packageField = Intent.class.getDeclaredField("mPackage");
+            packageField.setAccessible(true);
+            componentField = Intent.class.getDeclaredField("mComponent");
+            componentField.setAccessible(true);
+            dataField = Intent.class.getDeclaredField("mData");
+            dataField.setAccessible(true);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to cache Intent fields", t);
+        }
+    }
+
+    static String getTargetGms() {
+        return targetGms;
+    }
 
     /**
      * Points the app at [gmsReplacementPackage], if that build is installed and the app can see it.
@@ -51,6 +85,7 @@ public class GmsRedirector {
      * nothing else about the build is assumed and no vendor is named here.
      */
     public static void activate(Context context, String gmsReplacementPackage) {
+        if (targetGms != null) return;
         if (!Constants.isGmsReplacement(gmsReplacementPackage)) {
             Log.w(TAG, "Not a usable replacement package, GMS redirect disabled: " + gmsReplacementPackage);
             return;
@@ -61,6 +96,9 @@ public class GmsRedirector {
             return;
         }
         targetGms = gmsReplacementPackage;
+        selfPackage = context.getPackageName();
+        appPm = context.getPackageManager();
+        declaredActionCache.clear();
 
         Log.i(TAG, "Activating GMS redirect: " + REAL_GMS + " -> " + targetGms);
         setupC2dmRedirects();
@@ -72,6 +110,7 @@ public class GmsRedirector {
         hookIntentSetClass();
         hookIntentResolve();
         hookActivityStart();
+        hookEgress();
         hookContentResolverAcquire();
 
         Log.i(TAG, "GMS redirect hooks installed");
@@ -165,18 +204,20 @@ public class GmsRedirector {
 
     private static final String GSF_PACKAGE = "com.google.android.gsf";
     private static final String CHIMERA_AUTHORITY = REAL_GMS + ".chimera";
+    private static final String FONTS_AUTHORITY = REAL_GMS + ".fonts";
+    private static final String CHIMERA_BOUND_SERVICE = "com.google.android.chimera.BoundService.START";
+    private static final String CHIMERA_SCHEME = "chimera-action";
 
     /**
      * The authority to use in place of [authority], or null to leave it alone.
      *
      * Only a replacement that renamed its own namespaces serves these under its vendor; one that kept Google's
      * names registers them exactly as Google does, and rewriting them would address something nothing serves.
-     * Chimera is left to Google in either case: no replacement provides Dynamite modules, so a rewrite there
-     * only breaks a lookup that would otherwise be answered.
+     * Chimera and fonts are left to Google in either case.
      */
     static String redirectAuthority(String authority) {
         if (authority == null) return null;
-        if (CHIMERA_AUTHORITY.equals(authority)) return null;
+        if (CHIMERA_AUTHORITY.equals(authority) || FONTS_AUTHORITY.equals(authority)) return null;
         String vendor = Constants.gmsReplacementVendor(targetGms);
         if (vendor == null) return null;
         if (authority.equals(REAL_GMS)) {
@@ -247,10 +288,50 @@ public class GmsRedirector {
      * permission of Google Play services that no other build can hold -- which is why the patcher renames the
      * app's own C2DM names in the manifest to match.
      */
+    static boolean isSelfTargeted(String pkg, String componentPkg) {
+        return selfPackage != null && (selfPackage.equals(pkg) || selfPackage.equals(componentPkg));
+    }
+
+    private static boolean isActionDeclaredByTarget(String candidateAction) {
+        if (appPm == null || targetGms == null) return false;
+        Boolean cached = declaredActionCache.get(candidateAction);
+        if (cached != null) return cached;
+        boolean declared = false;
+        try {
+            Intent probe = new Intent(candidateAction).setPackage(targetGms);
+            declared = !appPm.queryIntentServices(probe, 0).isEmpty()
+                    || !appPm.queryIntentActivities(probe, 0).isEmpty();
+        } catch (Throwable ignored) {}
+        declaredActionCache.putIfAbsent(candidateAction, declared);
+        return declared;
+    }
+
     static String redirectAction(String action) {
-        if (action == null || c2dmPrefix == null) return null;
-        if (!action.startsWith(Constants.GOOGLE_C2DM_PREFIX)) return null;
-        return c2dmPrefix + action.substring(Constants.GOOGLE_C2DM_PREFIX.length());
+        if (action == null || isChooseAccountAction(action)) return null;
+        if (c2dmPrefix != null && action.startsWith(Constants.GOOGLE_C2DM_PREFIX)) {
+            return c2dmPrefix + action.substring(Constants.GOOGLE_C2DM_PREFIX.length());
+        }
+        if (targetGms != null && Constants.renamesGoogleNamespaces(targetGms)
+                && action.startsWith(REAL_GMS + ".")) {
+            String candidate = targetGms + action.substring(REAL_GMS.length());
+            if (isActionDeclaredByTarget(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    static String originalAction(String action) {
+        if (action == null) return null;
+        if (c2dmPrefix != null && action.startsWith(c2dmPrefix)) {
+            return Constants.GOOGLE_C2DM_PREFIX + action.substring(c2dmPrefix.length());
+        }
+        if (targetGms != null && Constants.renamesGoogleNamespaces(targetGms)
+                && !isChooseAccountAction(action)
+                && action.startsWith(targetGms + ".")) {
+            return REAL_GMS + action.substring(targetGms.length());
+        }
+        return null;
     }
 
     /** The Google name for [action] if this rewrote it on the way out, or null when it is not one of ours. */
@@ -295,6 +376,10 @@ public class GmsRedirector {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     Intent intent = (Intent) param.thisObject;
+                    ComponentName cn = intent.getComponent();
+                    if (isSelfTargeted(intent.getPackage(), cn != null ? cn.getPackageName() : null)) {
+                        return;
+                    }
                     String action = (String) param.args[0];
                     String redirected = redirectAction(action);
                     if (redirected != null) {
@@ -430,7 +515,7 @@ public class GmsRedirector {
                     if (param.args == null) return;
                     for (Object arg : param.args) {
                         if (arg instanceof Intent) {
-                            routeChooseAccountToSystem((Intent) arg);
+                            fixUpIntent((Intent) arg);
                             break;
                         }
                     }
@@ -440,6 +525,113 @@ public class GmsRedirector {
             XposedBridge.hookAllMethods(android.app.Activity.class, "startActivityForResult", egressHook);
         } catch (Throwable t) {
             Log.e(TAG, "Failed to hook startActivity/startActivityForResult", t);
+        }
+    }
+
+    private static void fixUpIntent(Intent intent) {
+        if (intent == null) return;
+        ComponentName cn = intent.getComponent();
+        if (isSelfTargeted(intent.getPackage(), cn != null ? cn.getPackageName() : null)) {
+            String orig = originalAction(intent.getAction());
+            if (orig != null && actionField != null) {
+                try {
+                    actionField.set(intent, orig);
+                } catch (Throwable ignored) {}
+            }
+        }
+        routeChooseAccountToSystem(intent);
+    }
+
+    /**
+     * Framework egress hooks for ContextImpl.bindServiceCommon / startServiceCommon and Instrumentation.execStartActivity*.
+     * Catches intents where Intent constructors/setters were inlined by AOT/R8, and unwraps Chimera BoundService intents.
+     */
+    private static void hookEgress() {
+        XC_MethodHook egressHook = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (param.args == null) return;
+                for (Object arg : param.args) {
+                    if (arg instanceof Intent) {
+                        redirectEgressIntent((Intent) arg);
+                    } else if (arg instanceof Intent[]) {
+                        for (Intent it : (Intent[]) arg) {
+                            redirectEgressIntent(it);
+                        }
+                    }
+                }
+            }
+        };
+        try {
+            Class<?> contextImpl = Class.forName("android.app.ContextImpl");
+            hookNonAbstractMethods(contextImpl, "bindServiceCommon", egressHook);
+            hookNonAbstractMethods(contextImpl, "startServiceCommon", egressHook);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook ContextImpl egress", t);
+        }
+        try {
+            hookNonAbstractMethods(Instrumentation.class, "execStartActivity", egressHook);
+            hookNonAbstractMethods(Instrumentation.class, "execStartActivities", egressHook);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook Instrumentation egress", t);
+        }
+    }
+
+    private static void hookNonAbstractMethods(Class<?> clazz, String name, XC_MethodHook hook) {
+        for (Method m : clazz.getDeclaredMethods()) {
+            if (name.equals(m.getName()) && !Modifier.isAbstract(m.getModifiers())) {
+                try {
+                    XposedBridge.hookMethod(m, hook);
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static void redirectEgressIntent(Intent intent) {
+        if (intent == null || actionField == null || packageField == null
+                || componentField == null || dataField == null) return;
+        try {
+            // Unwrap Chimera BoundService.START + chimera-action:<action>
+            String curAction = intent.getAction();
+            ComponentName cn = intent.getComponent();
+            Uri data = intent.getData();
+            if (CHIMERA_BOUND_SERVICE.equals(curAction)
+                    && data != null && CHIMERA_SCHEME.equals(data.getScheme())
+                    && cn != null && (REAL_GMS.equals(cn.getPackageName()) || targetGms.equals(cn.getPackageName()))) {
+                String ssp = data.getSchemeSpecificPart();
+                if (ssp != null && !ssp.isEmpty()) {
+                    actionField.set(intent, ssp);
+                    dataField.set(intent, null);
+                    componentField.set(intent, null);
+                    packageField.set(intent, REAL_GMS);
+                    cn = null;
+                }
+            }
+
+            if (cn != null) {
+                String redirected = redirectPackage(cn.getPackageName());
+                if (redirected != null) {
+                    cn = new ComponentName(redirected, cn.getClassName());
+                    componentField.set(intent, cn);
+                }
+            }
+            String pkg = intent.getPackage();
+            if (pkg != null) {
+                String redirected = redirectPackage(pkg);
+                if (redirected != null) {
+                    pkg = redirected;
+                    packageField.set(intent, pkg);
+                }
+            }
+            if (!isSelfTargeted(pkg, cn != null ? cn.getPackageName() : null)) {
+                String redirectedAction = redirectAction(intent.getAction());
+                if (redirectedAction != null) {
+                    actionField.set(intent, redirectedAction);
+                }
+            }
+            fixUpIntent(intent);
+        } catch (Throwable t) {
+            XLog.d(TAG, "redirectEgressIntent error: " + t.getMessage());
         }
     }
 

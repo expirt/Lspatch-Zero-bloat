@@ -1,7 +1,11 @@
 package org.lsposed.lspatch.share;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Locale;
+import java.util.Random;
 import java.util.UUID;
 
 /**
@@ -27,11 +31,18 @@ public class FeatureConfig {
 
     // --- Identity Randomizer / Spoofer ---
     public boolean identitySpoofEnabled;
+    public boolean identitySeedEnabled;
+    public String identitySeed;
+    public int identityIndex;
     public String androidId;
     public String widevineId;
     public String advertisingId;
     public String gsfId;
     public String appSetId;
+    public String oaid;
+    public String batterySerial;
+    public int spoofedUserId = -1;
+    public String mediaStoreVersion;
     public String bootId;
 
     // Build / Device fingerprint
@@ -53,6 +64,11 @@ public class FeatureConfig {
     public String wifiSsid;
     public String bluetoothMac;
     public String bluetoothName;
+    public String ethernetMac;
+    public boolean randomizeDiscoveredBtMac;
+    public boolean hideWifiInfo;
+    public boolean hideSimOperatorInfo;
+    public boolean hideDnsServers;
 
     // Telephony / SIM / Carrier
     public String imei;
@@ -65,16 +81,26 @@ public class FeatureConfig {
 
     // WebView / User-Agent
     public String userAgent;
+    public String systemUserAgent;
 
     // GPU / Environment
     public String gpuRenderer;
     public String gpuVendor;
+    public boolean hideCpuGpuInfo;
+    public boolean randomizeMemoryStorage;
+    public int fakeTotalRamMb;
+    public int fakeAvailRamMb;
+    public int fakeTotalStorageGb;
+    public int fakeAvailStorageGb;
     public String timezone;
     public String locale;
     public int batteryLevel;
 
     // --- Dynamic Storage Redirection ---
     public Boolean storageRedirectEnabled;
+
+    // --- Dynamic Live Memory Editor (GG Vessel) ---
+    public Boolean liveMemoryEditor;
     public Boolean storageSpoofing;
     public String containerPath;
     public Boolean redirectInternal;
@@ -104,6 +130,21 @@ public class FeatureConfig {
     public String firebaseId;
     public boolean isolateClipboard;
 
+    // --- Time, Files & Install Traces ---
+    public long spoofInstallTimeMs;
+    public long spoofUserCreationTimeMs;
+    public boolean randomizeFileTimestamps;
+    public boolean randomizeInputMethod;
+
+    // --- Attribution & Tracking SDKs ---
+    public boolean hideMetaInstallReferrer;
+    public boolean disableAppsFlyer;
+    public boolean disableCrashlytics;
+
+    // --- Forced Custom Font ---
+    public boolean customFontEnabled;
+    public String customFontPath;
+
     public FeatureConfig() {}
 
     public FeatureConfig copy() {
@@ -124,11 +165,18 @@ public class FeatureConfig {
         c.spoofInstaller = spoofInstaller;
 
         c.identitySpoofEnabled = identitySpoofEnabled;
+        c.identitySeedEnabled = identitySeedEnabled;
+        c.identitySeed = identitySeed;
+        c.identityIndex = identityIndex;
         c.androidId = androidId;
         c.widevineId = widevineId;
         c.advertisingId = advertisingId;
         c.gsfId = gsfId;
         c.appSetId = appSetId;
+        c.oaid = oaid;
+        c.batterySerial = batterySerial;
+        c.spoofedUserId = spoofedUserId;
+        c.mediaStoreVersion = mediaStoreVersion;
         c.bootId = bootId;
 
         c.devicePreset = devicePreset;
@@ -148,6 +196,11 @@ public class FeatureConfig {
         c.wifiSsid = wifiSsid;
         c.bluetoothMac = bluetoothMac;
         c.bluetoothName = bluetoothName;
+        c.ethernetMac = ethernetMac;
+        c.randomizeDiscoveredBtMac = randomizeDiscoveredBtMac;
+        c.hideWifiInfo = hideWifiInfo;
+        c.hideSimOperatorInfo = hideSimOperatorInfo;
+        c.hideDnsServers = hideDnsServers;
 
         c.imei = imei;
         c.imsi = imsi;
@@ -158,13 +211,21 @@ public class FeatureConfig {
         c.countryIso = countryIso;
 
         c.userAgent = userAgent;
+        c.systemUserAgent = systemUserAgent;
         c.gpuRenderer = gpuRenderer;
         c.gpuVendor = gpuVendor;
+        c.hideCpuGpuInfo = hideCpuGpuInfo;
+        c.randomizeMemoryStorage = randomizeMemoryStorage;
+        c.fakeTotalRamMb = fakeTotalRamMb;
+        c.fakeAvailRamMb = fakeAvailRamMb;
+        c.fakeTotalStorageGb = fakeTotalStorageGb;
+        c.fakeAvailStorageGb = fakeAvailStorageGb;
         c.timezone = timezone;
         c.locale = locale;
         c.batteryLevel = batteryLevel;
 
         c.storageRedirectEnabled = storageRedirectEnabled;
+        c.liveMemoryEditor = liveMemoryEditor;
         c.storageSpoofing = storageSpoofing;
         c.containerPath = containerPath;
         c.redirectInternal = redirectInternal;
@@ -186,6 +247,15 @@ public class FeatureConfig {
         c.spoofFirebaseId = spoofFirebaseId;
         c.firebaseId = firebaseId;
         c.isolateClipboard = isolateClipboard;
+        c.spoofInstallTimeMs = spoofInstallTimeMs;
+        c.spoofUserCreationTimeMs = spoofUserCreationTimeMs;
+        c.randomizeFileTimestamps = randomizeFileTimestamps;
+        c.randomizeInputMethod = randomizeInputMethod;
+        c.hideMetaInstallReferrer = hideMetaInstallReferrer;
+        c.disableAppsFlyer = disableAppsFlyer;
+        c.disableCrashlytics = disableCrashlytics;
+        c.customFontEnabled = customFontEnabled;
+        c.customFontPath = customFontPath;
         return c;
     }
 
@@ -221,11 +291,16 @@ public class FeatureConfig {
 
     public boolean hasAnyIdentitySpoof() {
         return identitySpoofEnabled
+                || identitySeedEnabled
                 || nonEmpty(androidId)
                 || nonEmpty(widevineId)
                 || nonEmpty(advertisingId)
                 || nonEmpty(gsfId)
                 || nonEmpty(appSetId)
+                || nonEmpty(oaid)
+                || nonEmpty(batterySerial)
+                || spoofedUserId >= 0
+                || nonEmpty(mediaStoreVersion)
                 || nonEmpty(bootId)
                 || hasAnyBuildSpoof()
                 || nonEmpty(wifiMac)
@@ -233,6 +308,11 @@ public class FeatureConfig {
                 || nonEmpty(wifiSsid)
                 || nonEmpty(bluetoothMac)
                 || nonEmpty(bluetoothName)
+                || nonEmpty(ethernetMac)
+                || randomizeDiscoveredBtMac
+                || hideWifiInfo
+                || hideSimOperatorInfo
+                || hideDnsServers
                 || nonEmpty(imei)
                 || nonEmpty(imsi)
                 || nonEmpty(iccid)
@@ -241,10 +321,25 @@ public class FeatureConfig {
                 || nonEmpty(carrierMccMnc)
                 || nonEmpty(countryIso)
                 || nonEmpty(userAgent)
+                || nonEmpty(systemUserAgent)
                 || spoofLocation
                 || screenWidth > 0
                 || spoofUptime
                 || spoofFirebaseId
+                || hideCpuGpuInfo
+                || randomizeMemoryStorage
+                || fakeTotalRamMb > 0
+                || fakeAvailRamMb > 0
+                || fakeTotalStorageGb > 0
+                || fakeAvailStorageGb > 0
+                || spoofInstallTimeMs > 0L
+                || spoofUserCreationTimeMs > 0L
+                || randomizeFileTimestamps
+                || randomizeInputMethod
+                || hideMetaInstallReferrer
+                || disableAppsFlyer
+                || disableCrashlytics
+                || (customFontEnabled && nonEmpty(customFontPath))
                 || nonEmpty(gpuRenderer)
                 || nonEmpty(timezone)
                 || nonEmpty(locale)
@@ -262,7 +357,7 @@ public class FeatureConfig {
     }
 
     public boolean isEmpty() {
-        return !hasAnyAntiDetection() && !hasAnyIdentitySpoof() && !hasAnyStorageOverride();
+        return !hasAnyAntiDetection() && !hasAnyIdentitySpoof() && !hasAnyStorageOverride() && liveMemoryEditor == null;
     }
 
     public boolean needsNativeHooks() {
@@ -417,8 +512,9 @@ public class FeatureConfig {
         this.model = preset.model;
         this.device = preset.device;
         this.product = preset.product;
-        this.hardware = preset.hardware;
-        this.board = preset.board;
+        // Keep hardware/board real so MediaCodec & GPU drivers match the actual SoC
+        this.hardware = null;
+        this.board = null;
         this.bootloader = preset.bootloader;
         this.fingerprint = preset.fingerprint;
         this.userAgent = buildDefaultUserAgent(preset.model);
@@ -430,67 +526,184 @@ public class FeatureConfig {
     }
 
     public void regenerateAll(boolean pickNewPreset) {
+        if (identitySeedEnabled && nonEmpty(identitySeed)) {
+            regenerateFromSeed(identitySeed, identityIndex, pickNewPreset);
+            return;
+        }
+        regenerateWithRandom(RNG, pickNewPreset);
+    }
+
+    public void regenerateFromSeed(String seed, int index, boolean pickNewPreset) {
+        this.identitySeed = seed;
+        this.identityIndex = Math.max(0, index);
+        long seedLong = deriveSeedLong(seed, this.identityIndex);
+        regenerateWithRandom(new Random(seedLong), pickNewPreset);
+    }
+
+    private static long deriveSeedLong(String seed, int index) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest((seed + ":" + index).getBytes(StandardCharsets.UTF_8));
+            return ByteBuffer.wrap(digest, 0, 8).getLong();
+        } catch (Exception e) {
+            return (seed + ":" + index).hashCode();
+        }
+    }
+
+    private static UUID deterministicUuid(Random rng) {
+        byte[] bytes = new byte[16];
+        rng.nextBytes(bytes);
+        bytes[6] = (byte) ((bytes[6] & 0x0f) | 0x40);
+        bytes[8] = (byte) ((bytes[8] & 0x3f) | 0x80);
+        ByteBuffer bb = ByteBuffer.wrap(bytes);
+        return new UUID(bb.getLong(), bb.getLong());
+    }
+
+    private void regenerateWithRandom(Random rng, boolean pickNewPreset) {
         this.identitySpoofEnabled = true;
-        this.androidId = randomHex(16);
-        this.widevineId = randomHex(32);
-        this.advertisingId = UUID.randomUUID().toString();
-        this.gsfId = randomDecDigits(19);
-        this.appSetId = UUID.randomUUID().toString();
-        this.bootId = UUID.randomUUID().toString();
+        this.androidId = randomHex(rng, 16);
+        this.widevineId = randomHex(rng, 32);
+        this.advertisingId = deterministicUuid(rng).toString();
+        this.gsfId = randomDecDigits(rng, 19);
+        this.appSetId = deterministicUuid(rng).toString();
+        this.oaid = deterministicUuid(rng).toString();
+        this.batterySerial = "BAT" + randomAlphaNumUpper(rng, 11);
+        this.mediaStoreVersion = "v" + (100 + rng.nextInt(900)) + "." + rng.nextInt(10);
+        this.bootId = deterministicUuid(rng).toString();
 
         if (pickNewPreset || !nonEmpty(this.model)) {
-            DevicePreset preset = DEVICE_PRESETS[RNG.nextInt(DEVICE_PRESETS.length)];
+            DevicePreset preset = DEVICE_PRESETS[rng.nextInt(DEVICE_PRESETS.length)];
             applyDevicePreset(preset);
         } else {
             this.userAgent = buildDefaultUserAgent(this.model);
         }
-        this.serial = randomAlphaNumUpper(10);
+        this.serial = randomAlphaNumUpper(rng, 10);
 
-        this.wifiMac = randomMac();
-        this.wifiBssid = randomMac();
-        this.wifiSsid = WIFI_SSIDS[RNG.nextInt(WIFI_SSIDS.length)];
-        this.bluetoothMac = randomMac();
+        this.wifiMac = randomMac(rng);
+        this.wifiBssid = randomMac(rng);
+        this.wifiSsid = WIFI_SSIDS[rng.nextInt(WIFI_SSIDS.length)];
+        this.bluetoothMac = randomMac(rng);
         this.bluetoothName = nonEmpty(this.model) ? this.model : "Android Device";
+        this.ethernetMac = randomMac(rng);
 
-        String[] carrier = CARRIERS[RNG.nextInt(CARRIERS.length)];
+        String[] carrier = CARRIERS[rng.nextInt(CARRIERS.length)];
         this.carrierName = carrier[0];
         this.carrierMccMnc = carrier[1];
         this.countryIso = carrier[2];
-        this.imei = randomImei();
-        this.imsi = this.carrierMccMnc + randomDecDigits(15 - this.carrierMccMnc.length());
-        this.iccid = "89" + (this.carrierMccMnc.length() >= 3 ? this.carrierMccMnc.substring(0, 3) : "144") + randomDecDigits(14);
-        this.phoneNumber = "+" + (countryIso.equals("us") ? "1" : "44") + randomDecDigits(10);
+        this.imei = randomImei(rng);
+        this.imsi = this.carrierMccMnc + randomDecDigits(rng, 15 - this.carrierMccMnc.length());
+        this.iccid = "89" + (this.carrierMccMnc.length() >= 3 ? this.carrierMccMnc.substring(0, 3) : "144") + randomDecDigits(rng, 14);
+        this.phoneNumber = "+" + (countryIso.equals("us") ? "1" : "44") + randomDecDigits(rng, 10);
+
+        this.spoofedUserId = 10 + rng.nextInt(90);
+        this.systemUserAgent = "Dalvik/2.1.0 (Linux; U; Android 14; " + this.model + " Build/" + randomAlphaNumUpper(rng, 6) + ")";
+
+        this.gpuRenderer = null;
+        this.gpuVendor = null;
+
+        // Keep device timezone & locale untouched unless explicitly overridden by the user
+        // so message timestamps and UI language stay accurate.
+        this.timezone = null;
+        this.locale = null;
+
+        this.batteryLevel = 15 + rng.nextInt(81);
+
+        final int[][] screens = new int[][] {
+            {1080, 2400, 420},
+            {1440, 3120, 560},
+            {1080, 2340, 400},
+            {1220, 2712, 480},
+        };
+        int[] scr = screens[rng.nextInt(screens.length)];
+        this.screenWidth = scr[0];
+        this.screenHeight = scr[1];
+        this.screenDpi = scr[2];
+
+        // Do not auto-enable uptime spoofing: shifting elapsedRealtime() desyncs
+        // ExoPlayer / MediaCodec / mediaserver clocks and stalls video playback.
+        this.spoofUptime = false;
+        this.fakeUptimeMs = (10L + rng.nextInt(600)) * 60_000L;
+
+        this.spoofFirebaseId = true;
+        this.firebaseId = randomHex(rng, 22);
+
+        // Anchor timestamps to a fixed epoch (2025-01-01T00:00:00Z) so identical seed+index
+        // always yields the exact same install & user-creation timestamps.
+        final long baseEpoch = 1735689600000L;
+        this.spoofInstallTimeMs = baseEpoch + (rng.nextInt(365) * 86_400_000L) + (rng.nextInt(86_400) * 1000L);
+        this.spoofUserCreationTimeMs = baseEpoch - ((30L + rng.nextInt(365)) * 86_400_000L) + (rng.nextInt(86_400) * 1000L);
+
+        final double[][] coords = new double[][] {
+            {40.7128, -74.0060},
+            {51.5074, -0.1278},
+            {52.5200, 13.4050},
+            {35.6762, 139.6503},
+            {1.3521, 103.8198},
+        };
+        double[] c = coords[rng.nextInt(coords.length)];
+        this.spoofLocation = true;
+        this.fakeLatitude = c[0] + ((rng.nextDouble() - 0.5) * 0.05);
+        this.fakeLongitude = c[1] + ((rng.nextDouble() - 0.5) * 0.05);
+
+        this.sensorNoise = true;
+        this.spoofCpuRam = true;
+        this.randomizeDiscoveredBtMac = true;
+        this.randomizeMemoryStorage = true;
+        final int[] ramTotalsMb = new int[] {4096, 6144, 8192, 12288, 16384};
+        this.fakeTotalRamMb = ramTotalsMb[rng.nextInt(ramTotalsMb.length)];
+        this.fakeAvailRamMb = Math.max(512, (this.fakeTotalRamMb * (35 + rng.nextInt(41))) / 100);
+        final int[] storageTotalsGb = new int[] {64, 128, 256, 512};
+        this.fakeTotalStorageGb = storageTotalsGb[rng.nextInt(storageTotalsGb.length)];
+        this.fakeAvailStorageGb = Math.max(8, (this.fakeTotalStorageGb * (25 + rng.nextInt(56))) / 100);
+        this.randomizeFileTimestamps = true;
+        this.randomizeInputMethod = true;
     }
 
     public static String randomHex(int length) {
+        return randomHex(RNG, length);
+    }
+
+    public static String randomHex(Random rng, int length) {
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) {
-            sb.append(Integer.toHexString(RNG.nextInt(16)));
+            sb.append(Integer.toHexString(rng.nextInt(16)));
         }
         return sb.toString();
     }
 
     public static String randomAlphaNumUpper(int length) {
+        return randomAlphaNumUpper(RNG, length);
+    }
+
+    public static String randomAlphaNumUpper(Random rng, int length) {
         final String chars = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) {
-            sb.append(chars.charAt(RNG.nextInt(chars.length())));
+            sb.append(chars.charAt(rng.nextInt(chars.length())));
         }
         return sb.toString();
     }
 
     public static String randomDecDigits(int length) {
+        return randomDecDigits(RNG, length);
+    }
+
+    public static String randomDecDigits(Random rng, int length) {
         if (length <= 0) return "";
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) {
-            sb.append((char) ('0' + RNG.nextInt(10)));
+            sb.append((char) ('0' + rng.nextInt(10)));
         }
         return sb.toString();
     }
 
     public static String randomMac() {
+        return randomMac(RNG);
+    }
+
+    public static String randomMac(Random rng) {
         byte[] mac = new byte[6];
-        RNG.nextBytes(mac);
+        rng.nextBytes(mac);
         mac[0] = (byte) ((mac[0] & (byte) 0xFC) | (byte) 0x02); // locally administered, unicast
         return String.format(
                 Locale.ROOT,
@@ -504,11 +717,15 @@ public class FeatureConfig {
     }
 
     public static String randomImei() {
+        return randomImei(RNG);
+    }
+
+    public static String randomImei(Random rng) {
         int[] digits = new int[15];
         digits[0] = 3;
         digits[1] = 5;
         for (int i = 2; i < 14; i++) {
-            digits[i] = RNG.nextInt(10);
+            digits[i] = rng.nextInt(10);
         }
         int sum = 0;
         for (int i = 0; i < 14; i++) {

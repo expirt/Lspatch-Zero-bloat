@@ -5,11 +5,13 @@ import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
@@ -49,6 +51,8 @@ sealed interface TopLevelRoute : Route {
     @Serializable data object Backup : TopLevelRoute
 
     @Serializable data object Cloud : TopLevelRoute
+
+    @Serializable data object Files : TopLevelRoute
 
     @Serializable data object Logs : TopLevelRoute
 }
@@ -155,6 +159,13 @@ val TOP_LEVEL_DESTINATIONS: List<TopLevelDestination> =
             R.string.nav_cloud,
             Icons.Outlined.Backup,
             Icons.Rounded.Backup,
+        ),
+        TopLevelDestination(
+            "files",
+            TopLevelRoute.Files,
+            R.string.nav_files,
+            Icons.Outlined.Folder,
+            Icons.Rounded.Folder,
         ),
         TopLevelDestination(
             "logs",

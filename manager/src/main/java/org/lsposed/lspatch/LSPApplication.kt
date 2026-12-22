@@ -53,14 +53,20 @@ class LSPApplication : Application() {
         HiddenApiBypass.addHiddenApiExemptions("")
         lspApp = this
         filesDir.mkdir()
-        // Restore settings/db/keystore from a cloaked APK before opening prefs or Room.
-        ManagerMigrate.importIfNeeded(this)
+        val procName = runCatching { Application.getProcessName() }.getOrNull().orEmpty()
+        val isGgProc = procName.endsWith(":gg")
+        if (!isGgProc) {
+            // Restore settings/db/keystore from a cloaked APK before opening prefs or Room.
+            ManagerMigrate.importIfNeeded(this)
+        }
         tmpApkDir = noBackupFilesDir.resolve("apk").also { it.mkdirs() }
         patchedDir = noBackupFilesDir.resolve("patched").also { it.mkdirs() }
         prefs = lspApp.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        ShizukuApi.init(this)
-        // Debug builds only -- the release twin of this object does nothing.
-        ShizukuDebugTrigger.register(this)
+        if (!isGgProc) {
+            ShizukuApi.init(this)
+            // Debug builds only -- the release twin of this object does nothing.
+            ShizukuDebugTrigger.register(this)
+        }
     }
 
     /**
@@ -87,6 +93,10 @@ class LSPApplication : Application() {
         // by someone; the app list is what says which packages still have a reason to keep theirs.
         globalScope.launch { PatchOutputStore.sweep() }
         globalScope.launch { PatchRequestStore.prune() }
+        globalScope.launch {
+            org.lsposed.lspatch.manager.AutoBackupScheduler.rescheduleAll(this@LSPApplication)
+            org.lsposed.lspatch.manager.AutoBackupScheduler.runDueBackups(this@LSPApplication)
+        }
         // The service keeps the manager reachable for patched apps, and collects logs once Shizuku is
         // granted; it stands down on its own if nothing on this device is patched. The start is
         // guarded against the background foreground-service restriction.

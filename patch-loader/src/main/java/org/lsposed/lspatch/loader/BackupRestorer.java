@@ -22,14 +22,28 @@ public final class BackupRestorer {
 
     private BackupRestorer() {}
 
+    static File noBackupMarkerFile(Context context, String sourceDir) {
+        File apk = new File(sourceDir);
+        File lspatchDir = new File(context.getNoBackupFilesDir(), "lspatch");
+        return new File(lspatchDir, "no_backup_" + apk.lastModified() + "_" + apk.length());
+    }
+
     public static void restoreEmbeddedBackupIfNeeded(Context context, JSONObject config) {
         if (context == null || config == null) return;
         String sourceDir = context.getApplicationInfo() != null ? context.getApplicationInfo().sourceDir : null;
         if (sourceDir == null) return;
 
+        File noBackupMarker = noBackupMarkerFile(context, sourceDir);
+        if (noBackupMarker.exists()) return;
+
         try (ZipFile apkZip = new ZipFile(sourceDir)) {
             ZipEntry backupEntry = apkZip.getEntry(Constants.BACKUP_ASSET_PATH);
-            if (backupEntry == null) return;
+            if (backupEntry == null) {
+                File parent = noBackupMarker.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                try { noBackupMarker.createNewFile(); } catch (Throwable ignored) {}
+                return;
+            }
 
             File lspatchDir = new File(context.getNoBackupFilesDir(), "lspatch");
             if (!lspatchDir.exists()) lspatchDir.mkdirs();

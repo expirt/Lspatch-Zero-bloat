@@ -3,9 +3,11 @@ package org.lsposed.lspatch.ui.theme
 import org.lsposed.lspatch.util.findActivity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -14,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import org.lsposed.lspatch.ui.appearance.LSPATCH_SEED
 import org.matrix.vector.ui.theme.SeedScheme
@@ -48,7 +51,7 @@ fun LSPTheme(
     var colorScheme = when {
         dynamic && dark -> dynamicDarkColorScheme(context)
         dynamic -> dynamicLightColorScheme(context)
-        seed == LSPATCH_SEED -> if (dark) ZeroBloatDarkColorScheme else ZeroBloatLightColorScheme
+        seed == LSPATCH_SEED -> if (dark) IcewaterDarkColorScheme else IcewaterLightColorScheme
         else -> remember(seed, dark) { SeedScheme.of(seed, dark) }
     }
     if (dark && amoled) colorScheme = colorScheme.toAmoled()
@@ -63,12 +66,21 @@ fun LSPTheme(
         }
     }
 
+    val icewaterShapes = Shapes(
+        extraSmall = RoundedCornerShape(8.dp),
+        small = RoundedCornerShape(12.dp),
+        medium = RoundedCornerShape(16.dp),
+        large = RoundedCornerShape(20.dp),
+        extraLarge = RoundedCornerShape(24.dp),
+    )
+
     // MaterialExpressiveTheme, exactly like Vector's theme: the expressive component defaults are
     // what give the bottom sheets (and other surfaces) their tonal container instead of a flat white,
     // and the expressive motion scheme makes state changes read as caused rather than scheduled.
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         motionScheme = MotionScheme.expressive(),
+        shapes = icewaterShapes,
         typography = Typography,
         content = content
     )

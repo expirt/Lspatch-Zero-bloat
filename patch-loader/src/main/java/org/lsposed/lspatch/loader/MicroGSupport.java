@@ -70,21 +70,28 @@ public final class MicroGSupport {
 
         if (info == null) {
             Log.w(TAG, "GmsCore package (" + gmsPackage + ") is not installed");
-            Toast.makeText(
-                    activity,
-                    "MicroG GmsCore is not installed. Please install it for Google services to work.",
-                    Toast.LENGTH_LONG
-            ).show();
-
+            if (activity.isFinishing() || activity.isDestroyed()) return;
             String downloadUrl = "app.revanced".equals(vendorPrefix)
                     ? "https://morphe.software/microg"
                     : "https://github.com/microg/GmsCore/releases";
             try {
-                Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
-                browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                activity.startActivity(browserIntent);
+                new AlertDialog.Builder(activity)
+                        .setTitle("MicroG GmsCore Required")
+                        .setMessage("Expected MicroG package \"" + gmsPackage + "\" is not installed. Google services and sign-in may not work until it is installed.")
+                        .setPositiveButton("Download", (dialog, which) -> {
+                            try {
+                                Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
+                                browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                activity.startActivity(browserIntent);
+                            } catch (Throwable t) {
+                                Log.e(TAG, "Failed to launch browser for MicroG download", t);
+                            }
+                        })
+                        .setNegativeButton("Later", null)
+                        .show();
             } catch (Throwable t) {
-                Log.e(TAG, "Failed to launch browser for MicroG download", t);
+                Log.e(TAG, "Failed to show missing MicroG dialog", t);
+                Toast.makeText(activity, "MicroG GmsCore (" + gmsPackage + ") is not installed.", Toast.LENGTH_LONG).show();
             }
             return;
         }

@@ -410,7 +410,10 @@ fun NewPatchScreen(navigator: Navigator, token: String) {
                         onToggleSslUnpinning = viewModel::setSslUnpinning,
                         onToggleCrashDebugger = viewModel::setCrashDebugger,
                         onToggleAccessibilityDummy = viewModel::setAccessibilityDummy,
+                        onToggleNotificationListenerDummy = viewModel::setNotificationListenerDummy,
                         onCustomIcon = viewModel::setCustomIconPath,
+                        onToggleSpeedProfile = viewModel::setSpeedProfileCompile,
+                        onToggleLiveMemoryEditor = viewModel::setLiveMemoryEditor,
                         onOpenFeatures = {
                             navigator.go(IdentityFeatures(token = token, label = request.label))
                         },
@@ -492,6 +495,9 @@ private fun ConfigureBody(
     onToggleSslUnpinning: (Boolean) -> Unit,
     onToggleCrashDebugger: (Boolean) -> Unit,
     onToggleAccessibilityDummy: (Boolean) -> Unit,
+    onToggleNotificationListenerDummy: (Boolean) -> Unit,
+    onToggleSpeedProfile: (Boolean) -> Unit,
+    onToggleLiveMemoryEditor: (Boolean) -> Unit,
     onCustomIcon: (String?) -> Unit,
     onOpenFeatures: () -> Unit,
     onPickBackupZip: () -> Unit,
@@ -766,6 +772,22 @@ private fun ConfigureBody(
                     }
                 }
             }
+            GroupDivider()
+            ToggleRow(
+                title = "Fast ART Compile (speed)",
+                icon = Icons.Rounded.Memory,
+                subtitle = "Full AOT native compile via Shizuku after install (faster launches; off = verify)",
+                checked = request.speedProfileCompile,
+                onCheckedChange = onToggleSpeedProfile,
+            )
+            GroupDivider()
+            ToggleRow(
+                title = "Live Memory Editor",
+                icon = Icons.Rounded.Tune,
+                subtitle = "Floating in-app memory scanner, editor & freezer overlay (no root needed)",
+                checked = request.liveMemoryEditor,
+                onCheckedChange = onToggleLiveMemoryEditor,
+            )
         }
 
         Spacer(Modifier.height(6.dp))
@@ -833,13 +855,49 @@ private fun ConfigureBody(
                             value = vendorText,
                             onValueChange = {
                                 vendorText = it
-                                onMicroGVendorChange(it)
+                                onMicroGVendorChange(it.trim())
                             },
                             label = { Text(stringResource(R.string.patch_microg_vendor)) },
                             placeholder = { Text("app.revanced") },
+                            trailingIcon = {
+                                TextButton(
+                                    onClick = {
+                                        val detected = GmsReplacements.autoDetectVendor()
+                                        if (detected != null) {
+                                            vendorText = detected
+                                            onMicroGVendorChange(detected)
+                                            scope.launch {
+                                                snackbarHost.show("Detected MicroG vendor: $detected", SnackbarTone.Success)
+                                            }
+                                        } else {
+                                            scope.launch {
+                                                snackbarHost.show("No MicroG GmsCore package found", SnackbarTone.Failure)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.padding(end = 4.dp),
+                                ) {
+                                    Text("Auto")
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf("app.revanced", "app.morphe", "com.mgoogle", "org.microg").forEach { preset ->
+                                SuggestionChip(
+                                    onClick = {
+                                        vendorText = preset
+                                        onMicroGVendorChange(preset)
+                                    },
+                                    label = { Text(preset) },
+                                )
+                            }
+                        }
                     }
                 }
                 ToggleRow(
@@ -1030,6 +1088,13 @@ private fun ConfigureBody(
                     subtitle = stringResource(R.string.patch_accessibility_dummy_desc),
                     checked = request.accessibilityDummy,
                     onCheckedChange = onToggleAccessibilityDummy,
+                )
+                ToggleRow(
+                    title = "Embed Dummy Notification Listener",
+                    icon = Icons.Rounded.NotificationsActive,
+                    subtitle = "Declare a zero-overhead NotificationListenerService in manifest for Keep Alive binding",
+                    checked = request.notificationListenerDummy,
+                    onCheckedChange = onToggleNotificationListenerDummy,
                 )
                 // Last of the manifest controls: its chip list and field are the tallest thing here,
                 // so it sits below the compact toggles rather than pushing them down the screen.
@@ -1580,7 +1645,7 @@ private fun EmbeddedModuleRow(module: ModuleBinding, onRemove: () -> Unit) {
 /** Signature bypass: the levels stack, so each row adds to the ones checked below it. */
 @Composable
 private fun SigBypassRow(level: Int, onSelect: (Int) -> Unit) {
-    val maxLevel = remember { if ("arm64-v8a" in Build.SUPPORTED_ABIS) 3 else 2 }
+    val maxLevel = remember { if ("arm64-v8a" in Build.SUPPORTED_ABIS) 6 else 2 }
     // Graceful clamp: a persisted request carried in at lv3 on a device that cannot do it drops to
     // this device's cap. onSelect updates the viewmodel (setSigBypassLevel), so request.sigBypassLevel
     // becomes 2 on the next recomposition -- no crash, no out-of-range value.
@@ -1621,7 +1686,10 @@ private fun SigBypassRow(level: Int, onSelect: (Int) -> Unit) {
                     when (threshold) {
                         1 -> R.string.patch_sigbypasslv1
                         2 -> R.string.patch_sigbypasslv2
-                        else -> R.string.patch_sigbypasslv3
+                        3 -> R.string.patch_sigbypasslv3
+                        4 -> R.string.patch_sigbypasslv4
+                        5 -> R.string.patch_sigbypasslv5
+                        else -> R.string.patch_sigbypasslv6
                     }
                 )
             Row(

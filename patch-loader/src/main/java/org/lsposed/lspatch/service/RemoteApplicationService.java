@@ -57,6 +57,7 @@ public class RemoteApplicationService implements IFrameworkService {
      * come up -- so there is nothing to buy by waiting longer.
      */
     private static final long BIND_TIMEOUT_MS = 1500;
+    private static final long SNAPSHOT_BIND_TIMEOUT_MS = 400;
 
     private static final long REBIND_DELAY_MS = 2000;
     private static final long REBIND_MAX_DELAY_MS = 300_000;
@@ -72,6 +73,18 @@ public class RemoteApplicationService implements IFrameworkService {
 
     /** One per module, for the life of the process; what the framework is handed. */
     private final Map<String, ReconnectingModuleService> moduleServices = new ConcurrentHashMap<>();
+
+    /** Listeners notified after Manager reconnects and `reestablish` completes. */
+    private final java.util.concurrent.CopyOnWriteArrayList<Runnable> reconnectListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public void addReconnectListener(Runnable listener) {
+        if (listener == null) return;
+        reconnectListeners.addIfAbsent(listener);
+        if (service != null) {
+            worker.execute(listener);
+        }
+    }
 
     /**
      * This service's own identity, which is the host's and not the manager's.
@@ -158,9 +171,10 @@ public class RemoteApplicationService implements IFrameworkService {
 
         Log.i(TAG, "Request manager binder from " + managerPackage);
         var start = SystemClock.elapsedRealtime();
+        long waitMs = snapshot.isEmpty() ? BIND_TIMEOUT_MS : SNAPSHOT_BIND_TIMEOUT_MS;
         if (bind()) {
             try {
-                if (connected.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                if (connected.await(waitMs, TimeUnit.MILLISECONDS)) {
                     Log.i(TAG, "Manager binder received in " + (SystemClock.elapsedRealtime() - start) + "ms");
                     return;
                 }
@@ -297,6 +311,13 @@ public class RemoteApplicationService implements IFrameworkService {
                 LoadedModules.discard(module);
             }
             snapshot.save(served, legacy);
+        }
+        for (Runnable listener : reconnectListeners) {
+            try {
+                listener.run();
+            } catch (Throwable t) {
+                Log.w(TAG, "Reconnect listener failed", t);
+            }
         }
     }
 

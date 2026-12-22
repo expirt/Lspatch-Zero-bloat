@@ -13,7 +13,7 @@ import org.matrix.vector.ui.navigation.NavPanelStore
 import org.matrix.vector.ui.net.NetworkSettings
 
 /** LSPatch's brand seed (Botanical Jade), the default accent when dynamic colour is off. */
-const val LSPATCH_SEED: Int = 0xFF005446.toInt()
+const val LSPATCH_SEED: Int = 0xFF00545A.toInt()
 
 /**
  * LSPatch's appearance + language preferences, persisted in the app's `settings` store.

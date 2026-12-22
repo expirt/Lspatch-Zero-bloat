@@ -101,6 +101,9 @@
     <string name="patch_sigbypasslv1">+ Package manager: signing info reads as the original</string>
     <string name="patch_sigbypasslv2">+ File reads: the app reading its own apk gets the original (libc)</string>
     <string name="patch_sigbypasslv3">+ Raw syscalls: catches apk reads that bypass libc. Patches native code, so an app that verifies its own code may flag it as tampered — prefer level 2 unless it is not enough.</string>
+    <string name="patch_sigbypasslv4">+ Seccomp: pure Seccomp-BPF openat/openat2 redirect (arm64). Zero libc inline hooks and zero app code rewriting.</string>
+    <string name="patch_sigbypasslv5">+ Stealth: GOT/PLT redirect on app-owned native libraries without touching libc or app .text.</string>
+    <string name="patch_sigbypasslv6">+ Neon: Seccomp-BPF combined with ActivityThread IPackageManager binder-boundary proxy.</string>
     <string name="patch_return">Return</string>
     <string name="patch_uninstall_text">The installed app is signed differently, so it must be uninstalled first. Its data will be lost — back up anything you need before continuing.</string>
     <string name="patch_install_successfully">Installed</string>
@@ -413,6 +416,7 @@
     <!-- Backup & Features -->
     <string name="nav_backup">Backup</string>
     <string name="nav_cloud">Cloud</string>
+    <string name="nav_files">Files</string>
     <string name="patch_features_title">Features</string>
     <string name="patch_features_desc">Identity randomizer &amp; anti-detection</string>
     <string name="patch_embed_backup">Embed Backup (.zip)</string>

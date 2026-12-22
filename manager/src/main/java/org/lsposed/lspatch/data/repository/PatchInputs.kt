@@ -38,6 +38,15 @@ object PatchInputs {
         val config: PatchConfig?,
     )
 
+    /** Whether [app]'s installed APK actually embeds an untouched original APK inside it. */
+    fun hasEmbeddedOriginal(app: AppInfo): Boolean =
+        runCatching {
+            ZipFile(app.app.sourceDir).use { zip ->
+                zip.getEntry(Constants.ORIGINAL_APK_ASSET_PATH) != null ||
+                    zip.getEntry(LEGACY_ORIGIN_ASSET) != null
+            }
+        }.getOrDefault(false)
+
     /**
      * Unpacks [app]'s originals and embedded modules into app-private storage.
      *

@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- So the service comes back after a reboot without the person having to open the manager. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Allows the isolated :gg host service to display GameGuardian's genuine floating windows. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Only ever used to ask, through the system's own dialog. Doze is what stops a manager that was
          never opened today from answering a patched app at all. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -89,6 +91,16 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="serving modules to patched apps and monitoring their logs" />
+        </service>
+
+        <service
+            android:name=".gg.GgOverlayService"
+            android:process=":gg"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="hosting bridged GameGuardian floating overlay" />
         </service>
 
         <!-- Brings the service back after a reboot or an update of the manager itself. A package the

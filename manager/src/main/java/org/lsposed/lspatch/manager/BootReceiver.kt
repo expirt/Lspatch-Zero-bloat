@@ -25,6 +25,7 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
         Log.i(TAG, "Restoring the resident service after ${intent.action}")
+        AutoBackupScheduler.rescheduleAll(context)
         ManagerResidentService.start(context)
     }
 }

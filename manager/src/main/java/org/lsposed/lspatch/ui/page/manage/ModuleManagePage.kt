@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -106,7 +107,18 @@ fun ModuleManageBody(query: String) {
                 val item = it
                 val reach = viewModel.appliesTo[item.first.app.packageName].orEmpty()
                 val reachIcons = viewModel.appliesToIcons[item.first.app.packageName].orEmpty()
-                ModuleRow(
+                androidx.compose.material3.Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = RoundedCornerShape(24.dp),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                ) {
+                    ModuleRow(
                     name = item.first.label,
                     versionName = item.second.versionName,
                     description = item.second.description,
@@ -137,10 +149,7 @@ fun ModuleManageBody(query: String) {
                         },
                     reachCount = reach.size,
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                )
+                }
                 }
             }
         }

@@ -20,7 +20,13 @@
 -keep class com.swift.sandhook.**{*;}
 -keep class com.swift.sandhook.xposedcompat.**{*;}
 
+-keep class com.google.gson.** { *; }
+-keep class * extends com.google.gson.TypeAdapter { *; }
+
 -dontwarn android.content.res.Resources
+-keep class com.google.gson.** { *; }
+-keep class * extends com.google.gson.TypeAdapter { *; }
+
 -dontwarn android.content.res.Resources$Theme
 -dontwarn android.content.res.AssetManager
 -dontwarn android.content.res.TypedArray

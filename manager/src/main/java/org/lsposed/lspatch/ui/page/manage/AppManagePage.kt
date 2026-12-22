@@ -11,25 +11,41 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,10 +70,14 @@ import kotlinx.coroutines.launch
 import org.lsposed.lspatch.R
 import org.lsposed.lspatch.data.repository.PatchJobHost
 import org.lsposed.lspatch.lspApp
+import org.lsposed.lspatch.manager.BatchRepatchManager
+import org.lsposed.lspatch.manager.BatchUpdateAction
 import org.lsposed.lspatch.share.Constants
 import org.lsposed.lspatch.share.LSPConfig
 import org.lsposed.lspatch.ui.component.PatchProgressLine
 import org.lsposed.lspatch.ui.navigation.AppDetail
+import org.lsposed.lspatch.ui.navigation.BuiltInFilePicker
+import org.lsposed.lspatch.ui.navigation.FileSelection
 import org.lsposed.lspatch.ui.navigation.NewPatch
 import org.lsposed.lspatch.ui.page.startNewPatch
 import org.lsposed.lspatch.ui.util.LocalSnackbarHost
@@ -103,7 +123,26 @@ fun AppManageBody(navigator: Navigator, query: String) {
     val haptics = LocalHapticFeedback.current
     var refreshing by remember { mutableStateOf(false) }
     var sheetFor by remember { mutableStateOf<LSPPackageManager.AppInfo?>(null) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
     val step by PatchJobHost.step.collectAsStateWithLifecycle()
+    val batchState by BatchRepatchManager.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        val dirPath = FileSelection.consume("batch_export_dir")?.firstOrNull()
+        val appsToExport = BatchRepatchManager.pendingExportApps
+        if (dirPath != null && appsToExport.isNotEmpty()) {
+            BatchRepatchManager.pendingExportApps = emptyList()
+            selectionMode = false
+            selectedPackages = emptySet()
+            BatchRepatchManager.start(appsToExport, BatchUpdateAction.EXPORT_ALL, exportDir = dirPath)
+        }
+    }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedPackages = emptySet()
+    }
 
     when (val state = viewModel.optimizeState) {
         is ProcessingState.Idle,
@@ -167,6 +206,82 @@ fun AppManageBody(navigator: Navigator, query: String) {
             return@Column
         }
 
+        val selectedAppInfos = shown.map { it.first }.filter { it.app.packageName in selectedPackages }
+        if (selectionMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${selectedAppInfos.size} selected",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            val allPkgs = shown.map { it.first.app.packageName }.toSet()
+                            selectedPackages = if (selectedPackages.size == allPkgs.size) emptySet() else allPkgs
+                        }) {
+                            Text(if (selectedPackages.size == shown.size) "Clear" else "Select All")
+                        }
+                        IconButton(onClick = {
+                            selectionMode = false
+                            selectedPackages = emptySet()
+                        }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel selection")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                val targets = selectedAppInfos
+                                selectionMode = false
+                                selectedPackages = emptySet()
+                                BatchRepatchManager.start(targets, BatchUpdateAction.INSTALL_ALL)
+                            },
+                            enabled = selectedAppInfos.isNotEmpty() && !batchState.isRunning,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Auto Install All")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                BatchRepatchManager.pendingExportApps = selectedAppInfos
+                                navigator.go(
+                                    BuiltInFilePicker(
+                                        requestedBy = "batch_export_dir",
+                                        title = "Export Patched APKs to…",
+                                        selectDirectory = true,
+                                    )
+                                )
+                            },
+                            enabled = selectedAppInfos.isNotEmpty() && !batchState.isRunning,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export All")
+                        }
+                    }
+                }
+            }
+        }
+
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
@@ -197,38 +312,69 @@ fun AppManageBody(navigator: Navigator, query: String) {
                                 .orEmpty()
                         }
                     val moduleIcons = viewModel.moduleIcons[appInfo.app.packageName].orEmpty()
-                    ModuleRow(
+                    val isSelected = selectionMode && appInfo.app.packageName in selectedPackages
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = RoundedCornerShape(24.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
+                    ) {
+                        ModuleRow(
                         name = appInfo.label,
                         versionName = appVersion,
                         description = "",
                         icon = {
-                            rememberAppIcon(appInfo)?.let { bitmap ->
-                                Image(
-                                    bitmap = bitmap,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
-                                )
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                rememberAppIcon(appInfo)?.let { bitmap ->
+                                    Image(
+                                        bitmap = bitmap,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.align(Alignment.BottomEnd).size(20.dp),
+                                    )
+                                }
                             }
                         },
-                        // No badge under the icon: the only number an app row has to show is its
-                        // loader version, and that belongs beside the mode it depends on rather than
-                        // under the icon, where a value wider than the icon shifted the whole row.
                         apiBadge = {},
                         hasUpdate = hasUpdate,
-                        // Tap opens the page; long press opens the quick actions. The icon is the
-                        // same target as the row, but carries no long press of its own -- it is a
-                        // selection handle everywhere else, and a second gesture on it would not be
-                        // discoverable.
                         onClick = {
-                            navigator.go(AppDetail(packageName = appInfo.app.packageName))
+                            if (selectionMode) {
+                                val pkg = appInfo.app.packageName
+                                selectedPackages = if (pkg in selectedPackages) selectedPackages - pkg else selectedPackages + pkg
+                            } else {
+                                navigator.go(AppDetail(packageName = appInfo.app.packageName))
+                            }
                         },
                         onIconClick = {
-                            navigator.go(AppDetail(packageName = appInfo.app.packageName))
+                            if (selectionMode) {
+                                val pkg = appInfo.app.packageName
+                                selectedPackages = if (pkg in selectedPackages) selectedPackages - pkg else selectedPackages + pkg
+                            } else {
+                                navigator.go(AppDetail(packageName = appInfo.app.packageName))
+                            }
                         },
                         onLongClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            sheetFor = appInfo
+                            if (!selectionMode) {
+                                selectionMode = true
+                                selectedPackages = setOf(appInfo.app.packageName)
+                            } else {
+                                sheetFor = appInfo
+                            }
                         },
                         // Apps carry no Xposed description; the note slot stands in with the package name
                         // alone, on its own full-width line.
@@ -289,10 +435,7 @@ fun AppManageBody(navigator: Navigator, query: String) {
                             },
                         reachCount = moduleIcons.size,
                     )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                    )
+                    }
                 }
             }
         }
@@ -300,6 +443,61 @@ fun AppManageBody(navigator: Navigator, query: String) {
 
     sheetFor?.let { app ->
         AppActionSheet(app = app, onDismiss = { sheetFor = null })
+    }
+
+    if (batchState.isRunning || batchState.finished) {
+        AlertDialog(
+            onDismissRequest = { if (!batchState.isRunning) BatchRepatchManager.dismissResult() },
+            title = {
+                Text(
+                    if (batchState.isRunning) "Updating Patched Apps (${batchState.currentIndex}/${batchState.totalCount})"
+                    else "Batch Update Complete",
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (batchState.isRunning) {
+                        Text(batchState.currentAppLabel, style = MaterialTheme.typography.titleSmall)
+                        Text(batchState.currentStage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LinearProgressIndicator(
+                            progress = {
+                                if (batchState.totalCount > 0) batchState.currentIndex.toFloat() / batchState.totalCount else 0f
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Text(
+                            "Succeeded: ${batchState.succeeded.size} • Failed: ${batchState.failed.size}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (batchState.exportDir != null && batchState.action == BatchUpdateAction.EXPORT_ALL) {
+                            Text(
+                                "Exported to: ${batchState.exportDir}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (batchState.failed.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            batchState.failed.forEach { (name, err) ->
+                                Text(
+                                    "• $name: $err",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!batchState.isRunning) {
+                    TextButton(onClick = { BatchRepatchManager.dismissResult() }) {
+                        Text("OK")
+                    }
+                }
+            },
+        )
     }
 }
 

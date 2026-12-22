@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.lsposed.lspatch.Patcher
+import org.lsposed.lspatch.config.Configs
 import org.lsposed.lspatch.config.ConfigManager
+import org.lsposed.lspatch.config.MyKeyStore
 import org.lsposed.lspatch.data.model.LogLine
 import org.lsposed.lspatch.data.model.PatchRequest
 import org.lsposed.lspatch.data.model.PatchStage
@@ -18,6 +20,8 @@ import org.lsposed.lspatch.lspApp
 import org.lsposed.lspatch.util.LSPPackageManager
 import org.lsposed.lspatch.util.ShizukuApi
 import org.lsposed.lspatch.util.ShizukuOp
+import org.lsposed.patch.ApkPatcher
+import org.lsposed.patch.KeystoreSpec
 import org.lsposed.patch.util.Logger
 import java.io.File
 
@@ -85,7 +89,7 @@ object PatchJobHost {
         PatchLogStore.write(packageName, report())
     }
 
-    private class JobLogger(private val request: PatchRequest) : Logger() {
+    private class JobLogger(private val request: PatchRequest? = null) : Logger() {
         override fun d(msg: String) {
             if (verbose) {
                 Log.d(TAG, msg)
@@ -116,7 +120,9 @@ object PatchJobHost {
                     Stage.DONE -> PatchStage.Finished
                 }
             currentStage = mapped
-            _step.value = PatchStep.Running(request, mapped, index, total)
+            if (request != null) {
+                _step.value = PatchStep.Running(request, mapped, index, total)
+            }
         }
     }
 
@@ -237,6 +243,16 @@ object PatchJobHost {
                 val (status, message) = LSPPackageManager.installFiles(files, useShizuku)
                 append(statusLevel(status), "Install: ${describe(status, message)}")
                 if (status == PackageInstaller.STATUS_SUCCESS) {
+                    val effectivePkg = request.newPackageName?.takeIf { it.isNotBlank() } ?: pkg
+                    ShizukuApi.setSpeedProfileEnabled(effectivePkg, request.speedProfileCompile)
+                    if (request.speedProfileCompile && useShizuku) {
+                        val compiled = ShizukuApi.performDexOptMode(effectivePkg, "speed")
+                        append(
+                            if (compiled) Log.INFO else Log.WARN,
+                            if (compiled) "ART compile (speed): Success"
+                            else "ART compile (speed): Failed or skipped",
+                        )
+                    }
                     PatchOutputStore.discard(pkg)
                     PatchRequestStore.drop(request.token)
                     PatchInputs.discard(pkg)
@@ -271,28 +287,81 @@ object PatchJobHost {
             lspApp.globalScope.launch {
                 runCatching {
                     val useShizuku = ShizukuApi.ensureReadyOrFallback(ShizukuOp.Install)
-                    append(android.util.Log.INFO, "Recovering the original apk of $pkg")
-                    val recovered = PatchInputs.fromInstalledPatchedApp(app)
-                    if (recovered.originApks.isEmpty()) throw java.io.IOException("No original apk found")
+                    val hasEmbedded = PatchInputs.hasEmbeddedOriginal(app)
 
-                    // Before the uninstall: once the app is gone the scope rows describe a package that
-                    // no longer exists, and a later reinstall would silently inherit them.
-                    ConfigManager.clearScopeForApp(pkg)
+                    if (hasEmbedded) {
+                        append(android.util.Log.INFO, "Recovering the embedded original apk of $pkg")
+                        val recovered = PatchInputs.fromInstalledPatchedApp(app)
+                        if (recovered.originApks.isEmpty()) throw java.io.IOException("No original apk found")
 
-                    _step.value = PatchStep.Uninstalling(pkg)
-                    val (uninstallStatus, uninstallMessage) = uninstall(pkg, useShizuku)
-                    append(statusLevel(uninstallStatus), "Uninstall: ${describe(uninstallStatus, uninstallMessage)}")
-                    if (uninstallStatus != PackageInstaller.STATUS_SUCCESS) {
-                        throw java.io.IOException(uninstallMessage ?: "Uninstall failed")
+                        ConfigManager.clearScopeForApp(pkg)
+
+                        _step.value = PatchStep.Uninstalling(pkg)
+                        val (uninstallStatus, uninstallMessage) = uninstall(pkg, useShizuku)
+                        append(statusLevel(uninstallStatus), "Uninstall: ${describe(uninstallStatus, uninstallMessage)}")
+                        if (uninstallStatus != PackageInstaller.STATUS_SUCCESS) {
+                            throw java.io.IOException(uninstallMessage ?: "Uninstall failed")
+                        }
+
+                        _step.value = PatchStep.Installing(pkg)
+                        append(android.util.Log.INFO, "Installing ${recovered.originApks.size} original apk(s)")
+                        val (status, message) = LSPPackageManager.installFiles(recovered.originApks, useShizuku)
+                        append(statusLevel(status), "Install: ${describe(status, message)}")
+                        if (status != PackageInstaller.STATUS_SUCCESS) {
+                            throw java.io.IOException(message ?: "Install failed")
+                        }
+                    } else {
+                        append(android.util.Log.INFO, "Zero-bloat mode (no embedded original APK); stripping LSPatch and re-signing with your keystore to preserve app data. To return to the original Play Store signature, uninstall and reinstall the original APK.")
+                        val srcApks = (listOf(app.app.sourceDir) + (app.app.splitSourceDirs ?: emptyArray()))
+                            .map { File(it) }
+                        val outDir = lspApp.noBackupFilesDir.resolve("unpatched").resolve(pkg).apply {
+                            deleteRecursively()
+                            mkdirs()
+                        }
+                        val keystore =
+                            if (MyKeyStore.useDefault) KeystoreSpec.builtIn()
+                            else KeystoreSpec.of(
+                                MyKeyStore.file,
+                                Configs.keyStorePassword,
+                                Configs.keyStoreAlias,
+                                Configs.keyStoreAliasPassword,
+                            )
+                        val unpatchedApks = ApkPatcher.unpatch(srcApks, outDir, keystore, JobLogger())
+                        ConfigManager.clearScopeForApp(pkg)
+
+                        _step.value = PatchStep.Installing(pkg)
+                        append(android.util.Log.INFO, "Installing ${unpatchedApks.size} unpatched apk(s) in-place")
+                        var (status, message) = LSPPackageManager.installFiles(unpatchedApks, useShizuku)
+                        append(statusLevel(status), "Install: ${describe(status, message)}")
+                        val needsUninstall =
+                            status != PackageInstaller.STATUS_SUCCESS && (
+                                status == PackageInstaller.STATUS_FAILURE_CONFLICT ||
+                                    status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ||
+                                    message?.contains("INCOMPATIBLE", ignoreCase = true) == true ||
+                                    message?.contains("CERTIFICATES", ignoreCase = true) == true ||
+                                    message?.contains("signature", ignoreCase = true) == true ||
+                                    message?.contains("DOWNGRADE", ignoreCase = true) == true
+                            )
+                        if (needsUninstall) {
+                            append(android.util.Log.WARN, "In-place install rejected ($message); uninstalling first")
+                            _step.value = PatchStep.Uninstalling(pkg)
+                            val (uStatus, uMsg) = uninstall(pkg, useShizuku)
+                            append(statusLevel(uStatus), "Uninstall: ${describe(uStatus, uMsg)}")
+                            if (uStatus != PackageInstaller.STATUS_SUCCESS) {
+                                throw java.io.IOException(uMsg ?: "Uninstall failed")
+                            }
+                            _step.value = PatchStep.Installing(pkg)
+                            val retry = LSPPackageManager.installFiles(unpatchedApks, useShizuku)
+                            status = retry.first
+                            message = retry.second
+                            append(statusLevel(status), "Install: ${describe(status, message)}")
+                        }
+                        outDir.deleteRecursively()
+                        if (status != PackageInstaller.STATUS_SUCCESS) {
+                            throw java.io.IOException(message ?: "Install failed")
+                        }
                     }
 
-                    _step.value = PatchStep.Installing(pkg)
-                    append(android.util.Log.INFO, "Installing ${recovered.originApks.size} original apk(s)")
-                    val (status, message) = LSPPackageManager.installFiles(recovered.originApks, useShizuku)
-                    append(statusLevel(status), "Install: ${describe(status, message)}")
-                    if (status != PackageInstaller.STATUS_SUCCESS) {
-                        throw java.io.IOException(message ?: "Install failed")
-                    }
                     PatchInputs.discard(pkg)
                     PatchOutputStore.discard(pkg)
                     LSPPackageManager.invalidateModuleIcons(pkg)

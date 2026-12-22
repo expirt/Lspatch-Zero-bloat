@@ -42,8 +42,16 @@ android {
         noCompress.add(".so")
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols.add("**/*.so")
+        }
+    }
+
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -78,6 +86,7 @@ afterEvaluate {
             ":meta-loader:copyDex$variantCapped",
             ":patch-loader:copyDex$variantCapped",
             ":patch-loader:copySo$variantCapped",
+            ":patch-loader:copyGgApk$variantCapped",
         )
         tasks.named("merge${variantCapped}Assets") { dependsOn(loaderArtifacts) }
 

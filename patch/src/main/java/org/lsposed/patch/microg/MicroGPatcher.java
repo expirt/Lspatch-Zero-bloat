@@ -27,6 +27,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction11x;
 import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction21c;
 import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction31c;
 import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction35c;
+import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction3rc;
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference;
 import com.android.tools.smali.dexlib2.iface.reference.StringReference;
 import com.android.tools.smali.dexlib2.immutable.ImmutableClassDef;
@@ -64,7 +65,8 @@ public final class MicroGPatcher {
      * Processed one dex file at a time to keep memory usage minimal on Android devices.
      */
     public static void process(ZFile dstZFile, String microGVendor, Logger logger) throws IOException {
-        String vendor = (microGVendor != null && !microGVendor.isEmpty()) ? microGVendor : "app.revanced";
+        String trimmed = microGVendor != null ? microGVendor.trim() : "";
+        String vendor = !trimmed.isEmpty() ? trimmed : "app.revanced";
         logger.i("Running MicroG integration patch (vendor: " + vendor + ")...");
 
         List<String> dexEntryNames = new ArrayList<>();
@@ -185,6 +187,25 @@ public final class MicroGPatcher {
                                     continue;
                                 }
                             }
+                        } else if (inst instanceof Instruction3rc) {
+                            Instruction3rc i3rc = (Instruction3rc) inst;
+                            if (i3rc.getOpcode() == Opcode.INVOKE_VIRTUAL_RANGE
+                                    && i3rc.getRegisterCount() >= 2
+                                    && i3rc.getReference() instanceof MethodReference) {
+                                MethodReference mr = (MethodReference) i3rc.getReference();
+                                if ("Landroid/credentials/CredentialOption$Builder;".equals(mr.getDefiningClass())
+                                        && "setIsSystemProviderRequired".equals(mr.getName())) {
+                                    int regArg = i3rc.getStartRegister() + 1;
+                                    if (regArg <= 15) {
+                                        newInstructions.add(new ImmutableInstruction11n(Opcode.CONST_4, regArg, 0));
+                                        newInstructions.add(inst);
+                                        methodModified = true;
+                                        classModified = true;
+                                        dexModified = true;
+                                        continue;
+                                    }
+                                }
+                            }
                         }
                         newInstructions.add(inst);
                     }
@@ -274,12 +295,16 @@ public final class MicroGPatcher {
         }
 
         // IsGooglePlayServicesAvailableLightFingerprint:
-        // definingClass: Lcom/google/android/gms/common/GoogleApiAvailabilityLight; (or vendor)
-        // isGooglePlayServicesAvailable(Context, int) -> int (public)
+        // definingClass: Lcom/google/android/gms/common/GoogleApiAvailabilityLight; (or GoogleApiAvailability)
+        // isGooglePlayServicesAvailable(Context) or (Context, int) -> int (public)
         if ("isGooglePlayServicesAvailable".equals(methodName) && isPublic && "I".equals(returnType)) {
             String defClass = classDef.getType();
-            if (defClass.contains("GoogleApiAvailabilityLight;")
-                    && paramTypes.size() == 2 && "Landroid/content/Context;".equals(paramTypes.get(0).toString()) && "I".equals(paramTypes.get(1).toString())) {
+            if ((defClass.contains("GoogleApiAvailabilityLight;") || defClass.contains("GoogleApiAvailability;"))
+                    && ((paramTypes.size() == 2
+                            && "Landroid/content/Context;".equals(paramTypes.get(0).toString())
+                            && "I".equals(paramTypes.get(1).toString()))
+                    || (paramTypes.size() == 1
+                            && "Landroid/content/Context;".equals(paramTypes.get(0).toString())))) {
                 return returnConstZero(impl.getRegisterCount());
             }
         }
@@ -365,6 +390,7 @@ public final class MicroGPatcher {
 
         // 1. Common transformations: exact matches or sets
         if (str.equals("com.google") || str.equals("com.google.android.gms")
+                || str.equals("com.google.android.gsf")
                 || MicroGConstants.PERMISSIONS.contains(str)
                 || MicroGConstants.ACTIONS.contains(str)
                 || MicroGConstants.AUTHORITIES.contains(str)

@@ -110,6 +110,8 @@ public final class ManifestOverrides {
     public final List<String> customRules;
     public final String newPackageName;
     public final boolean accessibilityDummy;
+    public final boolean notificationListenerDummy;
+    public final boolean liveMemoryEditor;
     public final String appIconPath;
     public final FeatureConfig features;
     public final String embeddedBackupPath;
@@ -141,6 +143,8 @@ public final class ManifestOverrides {
         this.customRules = Collections.unmodifiableList(new ArrayList<>(b.customRules));
         this.newPackageName = b.newPackageName;
         this.accessibilityDummy = b.accessibilityDummy;
+        this.notificationListenerDummy = b.notificationListenerDummy;
+        this.liveMemoryEditor = b.liveMemoryEditor;
         this.appIconPath = b.appIconPath;
         this.features = (b.features != null && !b.features.isEmpty()) ? b.features.copy() : null;
         this.embeddedBackupPath = b.embeddedBackupPath;
@@ -165,6 +169,8 @@ public final class ManifestOverrides {
                 && customRules.isEmpty()
                 && newPackageName == null
                 && !accessibilityDummy
+                && !notificationListenerDummy
+                && !liveMemoryEditor
                 && appIconPath == null
                 && features == null
                 && embeddedBackupPath == null;
@@ -362,6 +368,8 @@ public final class ManifestOverrides {
 
         private String newPackageName;
         private boolean accessibilityDummy;
+        private boolean notificationListenerDummy;
+        private boolean liveMemoryEditor;
         private String appIconPath;
         private FeatureConfig features;
         private String embeddedBackupPath;
@@ -373,6 +381,16 @@ public final class ManifestOverrides {
 
         public Builder accessibilityDummy(boolean accessibilityDummy) {
             this.accessibilityDummy = accessibilityDummy;
+            return this;
+        }
+
+        public Builder notificationListenerDummy(boolean notificationListenerDummy) {
+            this.notificationListenerDummy = notificationListenerDummy;
+            return this;
+        }
+
+        public Builder liveMemoryEditor(boolean liveMemoryEditor) {
+            this.liveMemoryEditor = liveMemoryEditor;
             return this;
         }
 

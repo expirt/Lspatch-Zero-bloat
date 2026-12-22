@@ -6,9 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.lsposed.lspatch.util.LSPPackageManager
 import org.lsposed.lspatch.util.LSPPackageManager.AppInfo
+import org.lsposed.lspatch.util.PairipHelper
 
 /** The installed apps a patch can be started from. */
 class SelectPatchTargetViewModel : ViewModel() {
@@ -17,6 +20,9 @@ class SelectPatchTargetViewModel : ViewModel() {
         private set
 
     var apps by mutableStateOf(emptyList<AppInfo>())
+        private set
+
+    var pairipPackages by mutableStateOf<Set<String>>(emptySet())
         private set
 
     init {
@@ -31,8 +37,17 @@ class SelectPatchTargetViewModel : ViewModel() {
             }
             // System apps are excluded: they are installed on the read-only system partition, and a
             // patched copy could not replace one even if it were built.
-            apps = LSPPackageManager.appList.filter { it.app.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
+            val userApps = LSPPackageManager.appList.filter { it.app.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
+            apps = userApps
             loading = false
+
+            val detected = withContext(Dispatchers.IO) {
+                userApps.asSequence()
+                    .filter { !it.isLSPatched && PairipHelper.hasPairip(it) }
+                    .map { it.app.packageName }
+                    .toSet()
+            }
+            pairipPackages = detected
         }
     }
 

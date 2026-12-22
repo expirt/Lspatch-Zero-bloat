@@ -30,6 +30,7 @@ import org.lsposed.lspatch.manager.ManagerRemoteServices
 import org.lsposed.lspatch.R
 import org.lsposed.lspatch.ShizukuService
 import org.lsposed.lspatch.config.Configs
+import org.lsposed.lspatch.lspApp
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
@@ -870,28 +871,89 @@ object ShizukuApi {
         return value.toIntOrNull()?.let { it != 0 }
     }
 
-    suspend fun performDexOptMode(packageName: String): Boolean {
+    private const val COMPILE_MODE_PREFS = "lspatch_compile_mode"
+
+    fun isSpeedProfileEnabled(packageName: String): Boolean =
+        lspApp.getSharedPreferences(COMPILE_MODE_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(packageName, false)
+
+    fun setSpeedProfileEnabled(packageName: String, enabled: Boolean) {
+        lspApp.getSharedPreferences(COMPILE_MODE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(packageName, enabled)
+            .apply()
+    }
+
+    suspend fun performDexOptMode(packageName: String, mode: String = "verify"): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { // API 34+
             return onService(ShizukuOp.Optimize, false) { service ->
-                service.runShellCommand("cmd package compile -m verify -f $packageName").contains("Success")
+                service.runShellCommand("cmd package compile -m $mode -f $packageName").contains("Success")
             }
         }
         // Legacy reflection-based method for older versions
         return withContext(Dispatchers.IO) {
             if (!ensureReady(ShizukuOp.Optimize)) return@withContext false
-            legacyDexOptMode(packageName)
+            legacyDexOptMode(packageName, mode)
         }
     }
 
-    private fun legacyDexOptMode(packageName: String): Boolean =
+    private fun legacyDexOptMode(packageName: String, mode: String): Boolean =
         guard(ShizukuOp.Optimize, false) {
             iPackageManager.performDexOptMode(
                 packageName,
                 SystemProperties.getBoolean("dalvik.vm.usejitprofiles", false),
-                "verify",
+                mode,
                 true,
                 true,
                 null,
             )
         }
+
+    suspend fun applyKeepAliveGrant(
+        context: Context,
+        packageName: String,
+        grantNotificationListener: Boolean,
+        disablePhantomProcessKiller: Boolean,
+    ): String = withContext(Dispatchers.IO) {
+        if (!ensureReady(ShizukuOp.Optimize)) {
+            return@withContext "Shizuku is not running or permission not granted."
+        }
+        val log = StringBuilder()
+        suspend fun runStep(cmd: String) {
+            val out = runShellCommand(cmd)?.trim().orEmpty()
+            log.append("$ ").append(cmd).append('\n')
+            if (out.isNotEmpty()) log.append(out).append('\n')
+        }
+
+        runStep("dumpsys deviceidle whitelist +$packageName")
+        runStep("cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow")
+        runStep("cmd appops set $packageName RUN_IN_BACKGROUND allow")
+        runStep("am set-standby-bucket $packageName active")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runStep("cmd appops set $packageName ACCESS_RESTRICTED_SETTINGS allow")
+        }
+        if (grantNotificationListener) {
+            val svcs = runCatching {
+                @Suppress("DEPRECATION")
+                val info = context.packageManager.getPackageInfo(
+                    packageName,
+                    android.content.pm.PackageManager.GET_SERVICES,
+                )
+                info.services.orEmpty()
+                    .filter { it.permission == "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" }
+                    .map { it.name }
+            }.getOrDefault(emptyList())
+            if (svcs.isEmpty()) {
+                log.append("No notification listener service declared by $packageName.\n")
+            } else {
+                svcs.forEach { svc -> runStep("cmd notification allow_listener $packageName/$svc") }
+            }
+        }
+        if (disablePhantomProcessKiller) {
+            runStep("device_config put activity_manager max_phantom_processes 2147483647")
+            runStep("settings put global settings_enable_monitor_phantom_procs false")
+        }
+        log.append("\nDone.")
+        log.toString()
+    }
 }

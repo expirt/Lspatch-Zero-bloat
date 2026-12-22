@@ -104,6 +104,54 @@ public final class IdentitySpoofer {
             if (fc.spoofUptime) {
                 hookUptime(fc);
             }
+            if (FeatureConfig.nonEmpty(fc.batterySerial)) {
+                hookBatterySerial(fc.batterySerial.trim());
+            }
+            if (fc.spoofedUserId >= 0) {
+                hookUserId(fc.spoofedUserId);
+            }
+            if (FeatureConfig.nonEmpty(fc.mediaStoreVersion)) {
+                hookMediaStoreVersion(fc.mediaStoreVersion.trim());
+            }
+            if (FeatureConfig.nonEmpty(fc.ethernetMac)
+                    || fc.randomizeDiscoveredBtMac
+                    || fc.hideWifiInfo
+                    || fc.hideDnsServers) {
+                hookExtraNetworkPrivacy(fc);
+            }
+            if (fc.hideSimOperatorInfo) {
+                hookHideSimOperator();
+            }
+            if (fc.hideCpuGpuInfo
+                    && !FeatureConfig.nonEmpty(fc.gpuRenderer)
+                    && !FeatureConfig.nonEmpty(fc.gpuVendor)) {
+                FeatureConfig masked = fc.copy();
+                masked.gpuRenderer = "Mali-G78";
+                masked.gpuVendor = "ARM";
+                hookGpu(masked);
+            }
+            if (fc.randomizeMemoryStorage
+                    || fc.fakeTotalRamMb > 0
+                    || fc.fakeAvailRamMb > 0
+                    || fc.fakeTotalStorageGb > 0
+                    || fc.fakeAvailStorageGb > 0) {
+                hookRandomizeMemoryStorage(context, fc);
+            }
+            if (FeatureConfig.nonEmpty(fc.systemUserAgent)) {
+                hookSystemUserAgent(fc.systemUserAgent.trim());
+            }
+            if (fc.spoofInstallTimeMs > 0L) {
+                hookInstallTime(context.getPackageName(), fc.spoofInstallTimeMs);
+            }
+            if (fc.spoofUserCreationTimeMs > 0L) {
+                hookUserCreationTime(fc.spoofUserCreationTimeMs);
+            }
+            if (fc.randomizeFileTimestamps) {
+                hookFileTimestamps(context.getPackageName(), fc);
+            }
+            if (fc.randomizeInputMethod) {
+                hookInputMethod();
+            }
         }
     }
 
@@ -118,6 +166,18 @@ public final class IdentitySpoofer {
             }
             if (fc.spoofFirebaseId && FeatureConfig.nonEmpty(fc.firebaseId)) {
                 hookFirebaseId(appClassLoader, fc.firebaseId.trim());
+            }
+            if (FeatureConfig.nonEmpty(fc.oaid)) {
+                hookOaid(appClassLoader, fc.oaid.trim());
+            }
+            if (fc.hideMetaInstallReferrer) {
+                hookHideInstallReferrer(appClassLoader);
+            }
+            if (fc.disableAppsFlyer) {
+                hookDisableAppsFlyer(appClassLoader);
+            }
+            if (fc.disableCrashlytics) {
+                hookDisableCrashlytics(appClassLoader);
             }
         }
     }
@@ -624,6 +684,23 @@ public final class IdentitySpoofer {
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook BatteryManager.getIntProperty", t);
         }
+        try {
+            XposedBridge.hookAllMethods(android.content.Intent.class, "getIntExtra", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 1 && param.args[0] instanceof String) {
+                        String key = (String) param.args[0];
+                        if (android.os.BatteryManager.EXTRA_LEVEL.equals(key)) {
+                            param.setResult(level);
+                        } else if (android.os.BatteryManager.EXTRA_SCALE.equals(key)) {
+                            param.setResult(100);
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook Intent.getIntExtra for battery", t);
+        }
     }
 
     private static void hookLocation(final FeatureConfig fc) {
@@ -674,6 +751,8 @@ public final class IdentitySpoofer {
         try {
             final long baseOffset = fc.fakeUptimeMs > 0 ? fc.fakeUptimeMs : 3600_000L;
             final long startReal = android.os.SystemClock.elapsedRealtime();
+            final long startRealNanos = android.os.SystemClock.elapsedRealtimeNanos();
+            final long baseOffsetNanos = baseOffset * 1_000_000L;
             XposedBridge.hookAllMethods(android.os.SystemClock.class, "elapsedRealtime", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
@@ -681,13 +760,16 @@ public final class IdentitySpoofer {
                     param.setResult(baseOffset + Math.max(0L, real - startReal));
                 }
             });
-            XposedBridge.hookAllMethods(android.os.SystemClock.class, "uptimeMillis", new XC_MethodHook() {
+            XposedBridge.hookAllMethods(android.os.SystemClock.class, "elapsedRealtimeNanos", new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     long real = (Long) param.getResult();
-                    param.setResult(baseOffset + Math.max(0L, real - startReal));
+                    param.setResult(baseOffsetNanos + Math.max(0L, real - startRealNanos));
                 }
             });
+            // Do NOT hook SystemClock.uptimeMillis(): Looper, Handler, Choreographer, and
+            // RecyclerView compare uptimeMillis() against kernel CLOCK_MONOTONIC; altering it
+            // freezes UI message-list updates and animations.
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook SystemClock uptime", t);
         }
@@ -706,6 +788,357 @@ public final class IdentitySpoofer {
                     } catch (Throwable ignored) {}
                 }
             });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookBatterySerial(final String fakeSerial) {
+        try {
+            XposedBridge.hookAllMethods(android.content.Intent.class, "getStringExtra", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length > 0 && ("serial".equals(param.args[0]) || "battery_serial".equals(param.args[0]))) {
+                        param.setResult(fakeSerial);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookUserId(final int userId) {
+        try {
+            // Do NOT hook UserHandle.myUserId(): system_server IPCs (getApplicationInfo,
+            // ContentResolver, PackageManager) pass myUserId() and return null for non-existent users.
+            XposedBridge.hookAllMethods(android.os.UserManager.class, "getSerialNumberForUser", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult((long) (userId + 1000));
+                }
+            });
+            XposedBridge.hookAllMethods(android.os.UserManager.class, "getUserSerialNumber", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(userId + 1000);
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookMediaStoreVersion(final String version) {
+        try {
+            XposedBridge.hookAllMethods(android.provider.MediaStore.class, "getVersion", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(version);
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookExtraNetworkPrivacy(FeatureConfig fc) {
+        if (FeatureConfig.nonEmpty(fc.ethernetMac)) {
+            final byte[] macBytes = parseMacBytes(fc.ethernetMac.trim());
+            if (macBytes != null) {
+                try {
+                    XposedBridge.hookAllMethods(NetworkInterface.class, "getHardwareAddress", new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            NetworkInterface nif = (NetworkInterface) param.thisObject;
+                            String name = nif.getName();
+                            if (name != null && name.startsWith("eth")) {
+                                param.setResult(macBytes.clone());
+                            }
+                        }
+                    });
+                } catch (Throwable ignored) {}
+            }
+        }
+        if (fc.randomizeDiscoveredBtMac) {
+            try {
+                XposedBridge.hookAllMethods(android.bluetooth.BluetoothDevice.class, "getAddress", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        String orig = (String) param.getResult();
+                        if (orig != null && !orig.isEmpty()) {
+                            int h = orig.hashCode();
+                            param.setResult(String.format(Locale.ROOT, "02:%02X:%02X:%02X:%02X:%02X",
+                                    (h) & 0xff, (h >> 8) & 0xff, (h >> 16) & 0xff, (h >> 24) & 0xff,
+                                    (h * 31) & 0xff, (h * 17) & 0xff));
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {}
+        }
+        if (fc.hideWifiInfo) {
+            try {
+                XposedBridge.hookAllMethods(WifiInfo.class, "getSSID", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setResult("<unknown ssid>");
+                    }
+                });
+                XposedBridge.hookAllMethods(WifiInfo.class, "getBSSID", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setResult("02:00:00:00:00:00");
+                    }
+                });
+                XposedBridge.hookAllMethods(WifiInfo.class, "getMacAddress", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setResult("02:00:00:00:00:00");
+                    }
+                });
+                XposedBridge.hookAllMethods(WifiInfo.class, "getIpAddress", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setResult(0);
+                    }
+                });
+            } catch (Throwable ignored) {}
+        }
+        if (fc.hideDnsServers) {
+            try {
+                XposedBridge.hookAllMethods(android.net.LinkProperties.class, "getDnsServers", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setResult(java.util.Collections.emptyList());
+                    }
+                });
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void hookHideSimOperator() {
+        String[] methods = {
+            "getSimOperatorName", "getNetworkOperatorName",
+            "getSimOperator", "getNetworkOperator",
+            "getSimCountryIso", "getNetworkCountryIso"
+        };
+        for (String m : methods) {
+            try {
+                XposedBridge.hookAllMethods(TelephonyManager.class, m, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setResult("");
+                    }
+                });
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void hookRandomizeMemoryStorage(Context context, final FeatureConfig fc) {
+        String seedStr = (fc != null && fc.identitySeedEnabled && FeatureConfig.nonEmpty(fc.identitySeed))
+                ? (fc.identitySeed + ":" + fc.identityIndex)
+                : context.getPackageName();
+        int h = seedStr.hashCode() & 0x7fffffff;
+        final long ramDelta = ((long) (256 + (h % 1792))) * 1024L * 1024L;
+        final long storageDelta = ((long) (4 + (h % 28))) * 1024L * 1024L * 1024L;
+        final long customTotalRam = (fc != null && fc.fakeTotalRamMb > 0) ? fc.fakeTotalRamMb * 1024L * 1024L : 0L;
+        final long customAvailRam = (fc != null && fc.fakeAvailRamMb > 0) ? fc.fakeAvailRamMb * 1024L * 1024L : 0L;
+        final long customTotalStorage = (fc != null && fc.fakeTotalStorageGb > 0) ? fc.fakeTotalStorageGb * 1024L * 1024L * 1024L : 0L;
+        final long customAvailStorage = (fc != null && fc.fakeAvailStorageGb > 0) ? fc.fakeAvailStorageGb * 1024L * 1024L * 1024L : 0L;
+
+        try {
+            XposedBridge.hookAllMethods(android.app.ActivityManager.class, "getMemoryInfo", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.args.length > 0 && param.args[0] instanceof android.app.ActivityManager.MemoryInfo) {
+                        android.app.ActivityManager.MemoryInfo mi =
+                                (android.app.ActivityManager.MemoryInfo) param.args[0];
+                        if (customTotalRam > 0L) {
+                            mi.totalMem = customTotalRam;
+                        } else if (fc != null && fc.randomizeMemoryStorage && mi.totalMem > ramDelta) {
+                            mi.totalMem -= ramDelta;
+                        }
+                        if (customAvailRam > 0L) {
+                            mi.availMem = Math.min(customAvailRam, mi.totalMem);
+                        } else if (fc != null && fc.randomizeMemoryStorage && mi.availMem > ramDelta) {
+                            mi.availMem -= ramDelta / 2;
+                        }
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+        try {
+            XC_MethodHook availStorageHook = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (customAvailStorage > 0L) {
+                        param.setResult(customAvailStorage);
+                        return;
+                    }
+                    Object res = param.getResult();
+                    if (fc != null && fc.randomizeMemoryStorage && res instanceof Long && (Long) res > storageDelta) {
+                        param.setResult((Long) res - storageDelta);
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(android.os.StatFs.class, "getAvailableBytes", availStorageHook);
+            XposedBridge.hookAllMethods(android.os.StatFs.class, "getFreeBytes", availStorageHook);
+            XposedBridge.hookAllMethods(android.os.StatFs.class, "getTotalBytes", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (customTotalStorage > 0L) {
+                        param.setResult(customTotalStorage);
+                        return;
+                    }
+                    Object res = param.getResult();
+                    if (fc != null && fc.randomizeMemoryStorage && res instanceof Long && (Long) res > storageDelta) {
+                        param.setResult((Long) res - storageDelta);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookSystemUserAgent(final String ua) {
+        try {
+            System.setProperty("http.agent", ua);
+            XposedBridge.hookAllMethods(System.class, "getProperty", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length > 0 && "http.agent".equals(param.args[0])) {
+                        param.setResult(ua);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookInstallTime(final String pkgName, final long timeMs) {
+        try {
+            Class<?> apm = Class.forName("android.app.ApplicationPackageManager");
+            XposedBridge.hookAllMethods(apm, "getPackageInfo", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object res = param.getResult();
+                    if (res instanceof android.content.pm.PackageInfo) {
+                        android.content.pm.PackageInfo pi = (android.content.pm.PackageInfo) res;
+                        if (pkgName.equals(pi.packageName)) {
+                            pi.firstInstallTime = timeMs;
+                            pi.lastUpdateTime = timeMs;
+                        }
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookUserCreationTime(final long timeMs) {
+        try {
+            XposedBridge.hookAllMethods(android.os.UserManager.class, "getUserCreationTime", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult(timeMs);
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookFileTimestamps(String pkgName, FeatureConfig fc) {
+        String seedStr = (fc != null && fc.identitySeedEnabled && FeatureConfig.nonEmpty(fc.identitySeed))
+                ? (fc.identitySeed + ":" + fc.identityIndex)
+                : pkgName;
+        final long offsetMs = ((long) (60 + (seedStr.hashCode() & 0xffff))) * 1000L;
+        try {
+            XposedBridge.hookAllMethods(File.class, "lastModified", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object res = param.getResult();
+                    if (res instanceof Long && (Long) res > offsetMs) {
+                        param.setResult((Long) res - offsetMs);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookInputMethod() {
+        try {
+            XposedBridge.hookAllMethods(Settings.Secure.class, "getString", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 2 && Settings.Secure.DEFAULT_INPUT_METHOD.equals(param.args[1])) {
+                        param.setResult("com.android.inputmethod.latin/.LatinIME");
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookOaid(ClassLoader appClassLoader, final String fakeOaid) {
+        try {
+            Class<?> mdid = Class.forName("com.bun.miitmdid.core.MdidSdkHelper", false, appClassLoader);
+            XposedBridge.hookAllMethods(mdid, "InitSdk", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length >= 3 && param.args[2] != null) {
+                        try {
+                            Object listener = param.args[2];
+                            Class<?> supplierCls = Class.forName("com.bun.miitmdid.interfaces.IdSupplier", false, appClassLoader);
+                            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                                    appClassLoader,
+                                    new Class<?>[]{supplierCls},
+                                    (p, method, args) -> {
+                                        String m = method.getName();
+                                        if ("isSupported".equals(m)) return true;
+                                        if ("getOAID".equals(m) || "getVAID".equals(m) || "getAAID".equals(m)) return fakeOaid;
+                                        return null;
+                                    });
+                            XposedHelpers.callMethod(listener, "OnSupport", true, proxy);
+                            param.setResult(0);
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookHideInstallReferrer(ClassLoader appClassLoader) {
+        try {
+            Class<?> details = Class.forName("com.android.installreferrer.api.ReferrerDetails", false, appClassLoader);
+            XposedBridge.hookAllMethods(details, "getInstallReferrer", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    param.setResult("utm_source=google-play&utm_medium=organic");
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookDisableAppsFlyer(ClassLoader appClassLoader) {
+        try {
+            Class<?> af = Class.forName("com.appsflyer.AppsFlyerLib", false, appClassLoader);
+            String[] methods = {"init", "start", "startTracking", "logEvent", "trackEvent"};
+            for (String m : methods) {
+                XposedBridge.hookAllMethods(af, m, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setResult(null);
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void hookDisableCrashlytics(ClassLoader appClassLoader) {
+        try {
+            Class<?> fc = Class.forName("com.google.firebase.crashlytics.FirebaseCrashlytics", false, appClassLoader);
+            XposedBridge.hookAllMethods(fc, "setCrashlyticsCollectionEnabled", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length > 0) param.args[0] = Boolean.FALSE;
+                }
+            });
+            String[] noopMethods = {"recordException", "log", "sendUnsentReports"};
+            for (String m : noopMethods) {
+                XposedBridge.hookAllMethods(fc, m, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setResult(null);
+                    }
+                });
+            }
         } catch (Throwable ignored) {}
     }
 }

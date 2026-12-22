@@ -87,6 +87,18 @@ object LSPPackageManager {
      */
     private const val INSTALL_DISABLE_VERIFICATION = 0x00080000
 
+    /**
+     * Bypasses Android 14+ (API 34+) low targetSdkVersion installation block
+     * (`PackageManager.INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK`, equivalent to `--bypass-low-target-sdk-block`).
+     */
+    private val INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK: Int by lazy {
+        runCatching {
+            android.content.pm.PackageManager::class.java
+                .getField("INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK")
+                .getInt(null)
+        }.getOrDefault(0x01000000)
+    }
+
     private const val INSTALL_ACTION = "org.lsposed.lspatch.action.INSTALL_RESULT"
 
     @Parcelize
@@ -512,7 +524,8 @@ object LSPPackageManager {
                 flags or
                     PackageManagerHidden.INSTALL_ALLOW_TEST or
                     PackageManagerHidden.INSTALL_REPLACE_EXISTING or
-                    INSTALL_DISABLE_VERIFICATION
+                    INSTALL_DISABLE_VERIFICATION or
+                    INSTALL_BYPASS_LOW_TARGET_SDK_BLOCK
             Refine.unsafeCast<SessionParamsHidden>(params).installFlags = flags
         }
         return params

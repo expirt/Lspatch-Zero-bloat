@@ -37,6 +37,7 @@ object GmsReplacements {
 
     private val KNOWN_REPLACEMENTS = listOf(
         "app.revanced.android.gms",
+        "app.morphe.android.gms",
         "org.microg.gms",
         "com.mgoogle.android.gms",
         "org.microg.android.gms",
@@ -97,6 +98,13 @@ object GmsReplacements {
     }
 
     fun autoDetect(): String? = installed().firstOrNull()?.packageName
+
+    fun autoDetectVendor(): String? {
+        val pkgs = installed().map { it.packageName }
+        val preferred = pkgs.firstOrNull { Constants.renamesGoogleNamespaces(it) } ?: pkgs.firstOrNull() ?: return null
+        return Constants.gmsReplacementVendor(preferred)
+            ?: preferred.removeSuffix(Constants.GMS_REPLACEMENT_SUFFIX)
+    }
 
     fun isInstalled(packageName: String): Boolean =
         runCatching { lspApp.packageManager.getPackageInfo(packageName, 0) }.isSuccess

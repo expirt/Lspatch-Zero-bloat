@@ -66,7 +66,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import org.lsposed.lspatch.ui.component.rememberAppIcon
+import org.lsposed.lspatch.ui.theme.StatusOnSuccessContainer
 import org.lsposed.lspatch.ui.theme.StatusSuccess
+import org.lsposed.lspatch.ui.theme.StatusSuccessContainer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
@@ -227,17 +229,16 @@ fun HomeScreen(navigator: Navigator) {
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
         ) {
-            // Sticky Top App Bar
+            // Sticky Top App Bar (Icewater)
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -245,7 +246,7 @@ fun HomeScreen(navigator: Navigator) {
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(MaterialTheme.colorScheme.primary),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -260,18 +261,20 @@ fun HomeScreen(navigator: Navigator) {
                             Row(verticalAlignment = Alignment.Bottom) {
                                 Text(
                                     text = "LSPatch",
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "zero",
+                                    text = "v${core.VERSION_NAME}-${core.VERSION_CODE}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(bottom = 2.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .padding(bottom = 2.dp)
+                                        .clickable { navigator.go(Update(prerelease = update == null)) },
                                 )
                             }
                         }
@@ -279,7 +282,7 @@ fun HomeScreen(navigator: Navigator) {
                         IconButton(
                             onClick = { showAppearance = true },
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         ) {
@@ -291,31 +294,24 @@ fun HomeScreen(navigator: Navigator) {
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 }
             }
 
             Column(
                 modifier = Modifier
-                    .padding(horizontal = 20.dp, vertical = 20.dp)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                // Hero Shizuku & Daemon Status Card
+                // Hero Shizuku & Patch Card (Icewater secondaryContainer)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            RoundedCornerShape(24.dp)
-                        )
+                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
                         .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    // Header: Status badge & version
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -325,50 +321,39 @@ fun HomeScreen(navigator: Navigator) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(9999.dp))
                                 .background(
-                                    if (granted) MaterialTheme.colorScheme.secondaryContainer
+                                    if (granted) StatusSuccessContainer
                                     else MaterialTheme.colorScheme.errorContainer
                                 )
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
                                     .background(if (granted) StatusSuccess else MaterialTheme.colorScheme.error)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(7.dp))
                             Text(
-                                text = if (granted) "Shizuku active" else "Shizuku limited",
+                                text = if (granted) "Shizuku ready" else "Shizuku limited",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (granted) MaterialTheme.colorScheme.onSecondaryContainer
+                                color = if (granted) StatusOnSuccessContainer
                                 else MaterialTheme.colorScheme.onErrorContainer,
                             )
                         }
-
-                        Text(
-                            text = "v${core.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.clickable {
-                                navigator.go(Update(prerelease = update == null))
-                            }
-                        )
                     }
 
-                    // Headline & Subtitle
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = if (granted) "Ready to patch" else "Shizuku needed",
+                            text = if (granted) "Ready to patch without root" else "Shizuku needed",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = if (granted)
-                                "Wireless debugging bridge connected. Rootless Xposed injection is available."
+                                "Silent installs, shell optimization, and Local-mode modules are active."
                             else
                                 "Grant Shizuku permission to manage and patch applications with system privileges.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -376,106 +361,93 @@ fun HomeScreen(navigator: Navigator) {
                         )
                     }
 
-                    // Glanceable Metrics Grid
-                    Row(
+                    Button(
+                        onClick = { startNewPatch(navigator) },
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        shape = RoundedCornerShape(9999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        contentPadding = PaddingValues(vertical = 14.dp),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .clickable {
-                                    LSPSettings.setManageTab(0)
-                                    navigator.switchTo(TopLevelRoute.Manage)
-                                }
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "Patched apps",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "$patchedCount",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Patch an app",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
 
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .clickable {
-                                    LSPSettings.setManageTab(1)
-                                    navigator.switchTo(TopLevelRoute.Manage)
-                                }
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "Active modules",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // 2-Column Stat Cards (Icewater elevated surfaceContainerLowest)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                RoundedCornerShape(24.dp),
                             )
-                            Text(
-                                text = "$moduleCount",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                            .clickable {
+                                LSPSettings.setManageTab(0)
+                                navigator.switchTo(TopLevelRoute.Manage)
+                            }
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "Patched apps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "$patchedCount",
+                            style = MaterialTheme.typography.displayLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
 
-                    // Actions
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                RoundedCornerShape(24.dp),
+                            )
+                            .clickable {
+                                LSPSettings.setManageTab(1)
+                                navigator.switchTo(TopLevelRoute.Manage)
+                            }
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Button(
-                            onClick = { startNewPatch(navigator) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(9999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                            contentPadding = PaddingValues(vertical = 14.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Patch APK",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-
-                        Button(
-                            onClick = { navigator.switchTo(TopLevelRoute.Logs) },
-                            shape = RoundedCornerShape(9999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                        ) {
-                            Text(
-                                text = "Logs",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
+                        Text(
+                            text = "Modules",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "$moduleCount",
+                            style = MaterialTheme.typography.displayLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
 

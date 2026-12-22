@@ -1,8 +1,27 @@
 package org.lsposed.lspatch.ui.page
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +37,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,6 +50,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ClearAll
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -36,13 +59,17 @@ import androidx.compose.material.icons.rounded.Http
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -55,6 +82,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,15 +94,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlin.math.hypot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import java.util.UUID
 import kotlinx.coroutines.launch
 import org.lsposed.lspatch.config.AppFeaturesStore
+import org.lsposed.lspatch.config.Configs
 import org.lsposed.lspatch.data.repository.PatchRequestStore
+import org.lsposed.lspatch.manager.MemEditBridgeRegistry
 import org.lsposed.lspatch.share.FeatureConfig
 import org.lsposed.lspatch.ui.component.DetailTopBar
 import org.lsposed.lspatch.ui.util.LocalSnackbarHost
@@ -332,6 +375,89 @@ fun FeaturesScreen(
                 }
             }
 
+            // --- Dynamic Live Memory Editor (GG Bridge) ---
+            CollapsibleFeatureSection(title = "Live Memory Editor (GG Bridge)", icon = Icons.Rounded.Memory) {
+                var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner, context) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            canDrawOverlays = Settings.canDrawOverlays(context)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+                val liveTargets by MemEditBridgeRegistry.targetsFlow.collectAsState()
+                val overlayRunning by MemEditBridgeRegistry.overlayRunningFlow.collectAsState()
+
+                ToggleRow(
+                    title = "Enable Live Memory Editor",
+                    subtitle = if (current.liveMemoryEditor == null) "Currently inheriting APK default" else if (current.liveMemoryEditor == true) "Dynamically forced ON (relaunch app to attach)" else "Dynamically forced OFF",
+                    icon = Icons.Rounded.Memory,
+                    checked = current.liveMemoryEditor == true,
+                    onCheckedChange = { v -> updateConfig { it.liveMemoryEditor = v } },
+                )
+                ToggleRow(
+                    title = "Auto-Launch GG Overlay",
+                    subtitle = "Automatically show floating GG icon when a bridged app starts",
+                    icon = Icons.Rounded.Screenshot,
+                    checked = Configs.ggAutoStart,
+                    onCheckedChange = { Configs.ggAutoStart = it },
+                )
+                val targetSummary = if (liveTargets.isEmpty()) {
+                    "No active bridged apps connected"
+                } else {
+                    "Connected: " + liveTargets.joinToString(", ") { "${it.label} (${it.pid})" }
+                }
+                Text(
+                    text = targetSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!canDrawOverlays) {
+                        Button(
+                            onClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}"),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                runCatching { context.startActivity(intent) }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Grant Overlay")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                if (overlayRunning) {
+                                    MemEditBridgeRegistry.stopOverlayService()
+                                } else {
+                                    MemEditBridgeRegistry.startOverlayService()
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (overlayRunning) "Stop GG Overlay" else "Start GG Overlay")
+                        }
+                    }
+                    if (current.liveMemoryEditor != null) {
+                        OutlinedButton(
+                            onClick = { updateConfig { it.liveMemoryEditor = null } },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Reset Default")
+                        }
+                    }
+                }
+            }
+
             // --- Dynamic Storage Redirection ---
             CollapsibleFeatureSection(title = "Dynamic Storage Redirection", icon = Icons.Rounded.Memory) {
                     ToggleRow(
@@ -487,8 +613,69 @@ fun FeaturesScreen(
                 )
             }
 
-            AnimatedVisibility(visible = current.identitySpoofEnabled || current.hasAnyIdentitySpoof()) {
+            AnimatedVisibility(visible = current.identitySpoofEnabled) {
+                var showSeedMixer by remember { mutableStateOf(false) }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Identity Seed & Index (Deterministic Mixer)
+                    FeatureGroup {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSeedMixer = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "Identity seed & index",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = if (current.identitySeedEnabled && FeatureConfig.nonEmpty(current.identitySeed)) {
+                                        "Seed: ${current.identitySeed} • Index ${current.identityIndex}"
+                                    } else {
+                                        "Tap to open interactive identity mixer"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FilterChip(
+                                selected = current.identitySeedEnabled,
+                                onClick = { showSeedMixer = true },
+                                label = { Text(if (current.identitySeedEnabled) "On" else "Off") },
+                            )
+                        }
+                    }
+
+                    if (showSeedMixer) {
+                        IdentitySeedMixerDialog(
+                            initialEnabled = current.identitySeedEnabled,
+                            initialSeed = current.identitySeed.orEmpty(),
+                            initialIndex = current.identityIndex,
+                            onDismiss = { showSeedMixer = false },
+                            onConfirm = { enabled, seed, index ->
+                                showSeedMixer = false
+                                updateConfig { cfg ->
+                                    cfg.identitySeedEnabled = enabled
+                                    cfg.identitySeed = seed.ifBlank { null }
+                                    cfg.identityIndex = index
+                                    if (enabled && seed.isNotBlank()) {
+                                        cfg.regenerateFromSeed(seed, index, true)
+                                    }
+                                }
+                                if (enabled && seed.isNotBlank()) revision++
+                            },
+                        )
+                    }
+
                     // Device Preset Chips
                     FeatureGroup {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -553,6 +740,34 @@ fun FeaturesScreen(
                                 revision = revision,
                                 onValueChange = { v -> updateConfig { it.appSetId = v.ifBlank { null } } },
                                 onRandomize = { updateConfig { it.appSetId = UUID.randomUUID().toString() } },
+                            )
+                            IdentityField(
+                                label = "OpenID (OAID)",
+                                value = current.oaid.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.oaid = v.ifBlank { null } } },
+                                onRandomize = { updateConfig { it.oaid = UUID.randomUUID().toString() } },
+                            )
+                            IdentityField(
+                                label = "Battery Serial",
+                                value = current.batterySerial.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.batterySerial = v.ifBlank { null } } },
+                                onRandomize = { updateConfig { it.batterySerial = "BAT" + FeatureConfig.randomAlphaNumUpper(11) } },
+                            )
+                            IdentityField(
+                                label = "User ID (blank = unchanged)",
+                                value = if (current.spoofedUserId < 0) "" else current.spoofedUserId.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.spoofedUserId = v.toIntOrNull()?.coerceAtLeast(0) ?: -1 } },
+                                onRandomize = { updateConfig { it.spoofedUserId = (10..99).random() } },
+                            )
+                            IdentityField(
+                                label = "MediaStore Version",
+                                value = current.mediaStoreVersion.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.mediaStoreVersion = v.ifBlank { null } } },
+                                onRandomize = { updateConfig { it.mediaStoreVersion = "v${(100..999).random()}.${(0..9).random()}" } },
                             )
                             IdentityField(
                                 label = "Kernel Boot ID",
@@ -662,6 +877,34 @@ fun FeaturesScreen(
                                 revision = revision,
                                 onValueChange = { v -> updateConfig { it.bluetoothName = v.ifBlank { null } } },
                             )
+                            IdentityField(
+                                label = "Ethernet MAC Address",
+                                value = current.ethernetMac.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.ethernetMac = v.ifBlank { null } } },
+                                onRandomize = { updateConfig { it.ethernetMac = FeatureConfig.randomMac() } },
+                            )
+                            ToggleRow(
+                                title = "Randomize Discovered BT MACs",
+                                subtitle = "Mask MAC addresses of nearby Bluetooth devices",
+                                icon = Icons.Rounded.Bluetooth,
+                                checked = current.randomizeDiscoveredBtMac,
+                                onCheckedChange = { v -> updateConfig { it.randomizeDiscoveredBtMac = v } },
+                            )
+                            ToggleRow(
+                                title = "Hide Wi-Fi Info",
+                                subtitle = "Return hidden/unknown SSID, BSSID, and Wi-Fi IP",
+                                icon = Icons.Rounded.Wifi,
+                                checked = current.hideWifiInfo,
+                                onCheckedChange = { v -> updateConfig { it.hideWifiInfo = v } },
+                            )
+                            ToggleRow(
+                                title = "Hide DNS Servers",
+                                subtitle = "Strip DNS server addresses from LinkProperties",
+                                icon = Icons.Rounded.VisibilityOff,
+                                checked = current.hideDnsServers,
+                                onCheckedChange = { v -> updateConfig { it.hideDnsServers = v } },
+                            )
                         }
                     }
 
@@ -715,6 +958,13 @@ fun FeaturesScreen(
                                 value = current.carrierMccMnc.orEmpty(),
                                 revision = revision,
                                 onValueChange = { v -> updateConfig { it.carrierMccMnc = v.ifBlank { null } } },
+                            )
+                            ToggleRow(
+                                title = "Hide SIM & Operator Info",
+                                subtitle = "Return empty carrier name, MCC/MNC, and country ISO",
+                                icon = Icons.Rounded.SimCard,
+                                checked = current.hideSimOperatorInfo,
+                                onCheckedChange = { v -> updateConfig { it.hideSimOperatorInfo = v } },
                             )
                             IdentityField(
                                 label = "Country ISO",
@@ -810,6 +1060,64 @@ fun FeaturesScreen(
                                 revision = revision,
                                 onValueChange = { v -> updateConfig { it.gpuVendor = v.ifBlank { null } } },
                             )
+                            ToggleRow(
+                                title = "Hide CPU / GPU Info",
+                                subtitle = "Mask OpenGL renderer/vendor and /proc/cpuinfo",
+                                icon = Icons.Rounded.Memory,
+                                checked = current.hideCpuGpuInfo,
+                                onCheckedChange = { v -> updateConfig { it.hideCpuGpuInfo = v } },
+                            )
+                            ToggleRow(
+                                title = "Randomize Total & Free Memory / Storage",
+                                subtitle = "Jitter MemoryInfo & StatFs byte counts per app",
+                                icon = Icons.Rounded.Memory,
+                                checked = current.randomizeMemoryStorage,
+                                onCheckedChange = { v -> updateConfig { it.randomizeMemoryStorage = v } },
+                            )
+                            IdentityField(
+                                label = "Total RAM (MB, blank = auto)",
+                                value = if (current.fakeTotalRamMb <= 0) "" else current.fakeTotalRamMb.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.fakeTotalRamMb = v.toIntOrNull()?.coerceAtLeast(0) ?: 0 } },
+                                onRandomize = { updateConfig { it.fakeTotalRamMb = listOf(4096, 6144, 8192, 12288, 16384).random() } },
+                            )
+                            IdentityField(
+                                label = "Available RAM (MB, blank = auto)",
+                                value = if (current.fakeAvailRamMb <= 0) "" else current.fakeAvailRamMb.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.fakeAvailRamMb = v.toIntOrNull()?.coerceAtLeast(0) ?: 0 } },
+                                onRandomize = {
+                                    updateConfig { cfg ->
+                                        val total = if (cfg.fakeTotalRamMb > 0) cfg.fakeTotalRamMb else 8192
+                                        cfg.fakeAvailRamMb = (total * (35..75).random()) / 100
+                                    }
+                                },
+                            )
+                            IdentityField(
+                                label = "Total Storage (GB, blank = auto)",
+                                value = if (current.fakeTotalStorageGb <= 0) "" else current.fakeTotalStorageGb.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.fakeTotalStorageGb = v.toIntOrNull()?.coerceAtLeast(0) ?: 0 } },
+                                onRandomize = { updateConfig { it.fakeTotalStorageGb = listOf(64, 128, 256, 512).random() } },
+                            )
+                            IdentityField(
+                                label = "Available Storage (GB, blank = auto)",
+                                value = if (current.fakeAvailStorageGb <= 0) "" else current.fakeAvailStorageGb.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.fakeAvailStorageGb = v.toIntOrNull()?.coerceAtLeast(0) ?: 0 } },
+                                onRandomize = {
+                                    updateConfig { cfg ->
+                                        val total = if (cfg.fakeTotalStorageGb > 0) cfg.fakeTotalStorageGb else 128
+                                        cfg.fakeAvailStorageGb = (total * (25..80).random()) / 100
+                                    }
+                                },
+                            )
+                            IdentityField(
+                                label = "System User-Agent (http.agent)",
+                                value = current.systemUserAgent.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.systemUserAgent = v.ifBlank { null } } },
+                            )
                             IdentityField(
                                 label = "Timezone (e.g. America/New_York)",
                                 value = current.timezone.orEmpty(),
@@ -858,6 +1166,126 @@ fun FeaturesScreen(
                                 onValueChange = { v -> updateConfig { it.firebaseId = v.ifBlank { null } } },
                                 onRandomize = { updateConfig { it.firebaseId = FeatureConfig.randomHex(22) } },
                             )
+                            ToggleRow(
+                                title = "Hide Meta Install Referrer",
+                                subtitle = "Return empty referrer for Facebook/Meta attribution",
+                                icon = Icons.Rounded.VisibilityOff,
+                                checked = current.hideMetaInstallReferrer,
+                                onCheckedChange = { v -> updateConfig { it.hideMetaInstallReferrer = v } },
+                            )
+                            ToggleRow(
+                                title = "Disable AppsFlyer Tracking",
+                                subtitle = "Block AppsFlyerLib initialization and event logging",
+                                icon = Icons.Rounded.Shield,
+                                checked = current.disableAppsFlyer,
+                                onCheckedChange = { v -> updateConfig { it.disableAppsFlyer = v } },
+                            )
+                            ToggleRow(
+                                title = "Disable Firebase Crashlytics",
+                                subtitle = "Suppress Crashlytics collection and exception uploads",
+                                icon = Icons.Rounded.BugReport,
+                                checked = current.disableCrashlytics,
+                                onCheckedChange = { v -> updateConfig { it.disableCrashlytics = v } },
+                            )
+                        }
+                    }
+
+                    // Time, Files & Install Traces
+                    CollapsibleFeatureSection(title = "Time, Files & Install Traces", icon = Icons.Rounded.Schedule) {
+                        Column(
+                            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            IdentityField(
+                                label = "Install / Update Time (epoch ms)",
+                                value = if (current.spoofInstallTimeMs <= 0L) "" else current.spoofInstallTimeMs.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.spoofInstallTimeMs = v.toLongOrNull() ?: 0L } },
+                                onRandomize = {
+                                    updateConfig {
+                                        val daysAgo = (7..365).random() * 86_400_000L
+                                        it.spoofInstallTimeMs = System.currentTimeMillis() - daysAgo
+                                    }
+                                },
+                            )
+                            IdentityField(
+                                label = "User Creation Time (epoch ms)",
+                                value = if (current.spoofUserCreationTimeMs <= 0L) "" else current.spoofUserCreationTimeMs.toString(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.spoofUserCreationTimeMs = v.toLongOrNull() ?: 0L } },
+                                onRandomize = {
+                                    updateConfig {
+                                        val daysAgo = (30..730).random() * 86_400_000L
+                                        it.spoofUserCreationTimeMs = System.currentTimeMillis() - daysAgo
+                                    }
+                                },
+                            )
+                            ToggleRow(
+                                title = "Randomize File Timestamps",
+                                subtitle = "Offset File.lastModified() per app",
+                                icon = Icons.Rounded.Schedule,
+                                checked = current.randomizeFileTimestamps,
+                                onCheckedChange = { v -> updateConfig { it.randomizeFileTimestamps = v } },
+                            )
+                            ToggleRow(
+                                title = "Randomize Input Method",
+                                subtitle = "Spoof default IME ID and enabled input method list",
+                                icon = Icons.Rounded.PhoneAndroid,
+                                checked = current.randomizeInputMethod,
+                                onCheckedChange = { v -> updateConfig { it.randomizeInputMethod = v } },
+                            )
+                        }
+                    }
+
+                    // Forced Custom Font
+                    CollapsibleFeatureSection(title = "Forced Custom Font", icon = Icons.Rounded.Tune) {
+                        val fontPicker = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.OpenDocument(),
+                        ) { uri ->
+                            if (uri != null) {
+                                scope.launch {
+                                    runCatching {
+                                        val dir = java.io.File(context.noBackupFilesDir, "lspatch_fonts").apply { mkdirs() }
+                                        val safePkg = resolvedPkg.ifBlank { "default" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                        val dest = java.io.File(dir, "${safePkg}_forced.ttf")
+                                        context.contentResolver.openInputStream(uri)?.use { input ->
+                                            dest.outputStream().use { output -> input.copyTo(output) }
+                                        } ?: error("Cannot read selected font file")
+                                        updateConfig {
+                                            it.customFontEnabled = true
+                                            it.customFontPath = dest.absolutePath
+                                        }
+                                        revision++
+                                        snackbarHost.show("Font saved & enabled", SnackbarTone.Success)
+                                    }.onFailure {
+                                        snackbarHost.show("Font import failed: ${it.message}", SnackbarTone.Failure)
+                                    }
+                                }
+                            }
+                        }
+                        Column(
+                            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ToggleRow(
+                                title = "Force Custom Font",
+                                subtitle = "Override all app fonts even if the app bundles or forces its own .ttf/.otf",
+                                icon = Icons.Rounded.Tune,
+                                checked = current.customFontEnabled,
+                                onCheckedChange = { v -> updateConfig { it.customFontEnabled = v } },
+                            )
+                            IdentityField(
+                                label = "Font File Path (.ttf / .otf)",
+                                value = current.customFontPath.orEmpty(),
+                                revision = revision,
+                                onValueChange = { v -> updateConfig { it.customFontPath = v.ifBlank { null } } },
+                            )
+                            OutlinedButton(
+                                onClick = { fontPicker.launch(arrayOf("*/*")) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Pick Font File (.ttf / .otf)")
+                            }
                         }
                     }
                 }
@@ -978,4 +1406,387 @@ private fun IdentityField(
             } else null,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun IdentitySeedMixerDialog(
+    initialEnabled: Boolean,
+    initialSeed: String,
+    initialIndex: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (enabled: Boolean, seed: String, index: Int) -> Unit,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    var enabled by remember { mutableStateOf(initialEnabled) }
+    var seedText by remember { mutableStateOf(initialSeed) }
+    var indexText by remember { mutableStateOf(initialIndex.coerceAtLeast(0).toString()) }
+    var history by remember { mutableStateOf(loadSeedHistory(context)) }
+    var deleteCandidate by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+    val cols = 12
+    val rows = 14
+    var gridDigits by remember { mutableStateOf(List(rows * cols) { (0..9).random() }) }
+    var mixerActive by remember { mutableStateOf(false) }
+    var pointerPos by remember { mutableStateOf(Offset.Zero) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastHapticCell by remember { mutableIntStateOf(-1) }
+    val spotlightStrength by animateFloatAsState(
+        targetValue = if (mixerActive) 1f else 0f,
+        animationSpec = tween(durationMillis = if (mixerActive) 80 else 420),
+        label = "mixerSpotlight",
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth(0.92f),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header bar matching the reference video
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(Color(0xFF0A6EC4), Color(0xFF0B84D8))
+                            )
+                        )
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                ) {
+                    Text(
+                        text = "Identity seed & index",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                    )
+                }
+
+                // Info banner
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF0B84D8).copy(alpha = 0.08f))
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = "The identity seed controls the randomization of identity options. Custom seed and index values always take priority over random New identity values.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { enabled = !enabled },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = enabled, onCheckedChange = { enabled = it })
+                        Text("Enabled", style = MaterialTheme.typography.bodyMedium)
+                    }
+
+                    OutlinedTextField(
+                        value = seedText,
+                        onValueChange = { seedText = it },
+                        label = { Text("Identity seed") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        trailingIcon = if (seedText.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { seedText = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear seed")
+                                }
+                            }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (history.isNotEmpty()) {
+                        Text(
+                            text = "Recent seeds (tap to use, hold to delete)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            items(history, key = { "${it.first}|${it.second}" }) { entry ->
+                                val selected = seedText.trim() == entry.first && (indexText.toIntOrNull() ?: 0) == entry.second
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                    ),
+                                    tonalElevation = 2.dp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .combinedClickable(
+                                            onClick = {
+                                                seedText = entry.first
+                                                indexText = entry.second.toString()
+                                                enabled = true
+                                            },
+                                            onLongClick = { deleteCandidate = entry },
+                                        ),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Schedule,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = "${entry.first} #${entry.second}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (mixerActive) "Mixing identity seed..." else "Identity mixer ready",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (mixerActive) Color(0xFF0A6EC4) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+
+                    // Interactive deep-blue radial spotlight digit mixer
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFF042B53),
+                                        Color(0xFF07497C),
+                                        Color(0xFF032244),
+                                    )
+                                )
+                            )
+                            .onSizeChanged { boxSize = it }
+                            .pointerInput(Unit) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        val w = boxSize.width.coerceAtLeast(1).toFloat()
+                                        val h = boxSize.height.coerceAtLeast(1).toFloat()
+                                        mixerActive = true
+                                        lastHapticCell = -1
+                                        pointerPos = Offset(
+                                            offset.x.coerceIn(0f, w),
+                                            offset.y.coerceIn(0f, h),
+                                        )
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    },
+                                    onDragEnd = {
+                                        mixerActive = false
+                                        lastHapticCell = -1
+                                    },
+                                    onDragCancel = {
+                                        mixerActive = false
+                                        lastHapticCell = -1
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val w = boxSize.width.coerceAtLeast(1).toFloat()
+                                        val h = boxSize.height.coerceAtLeast(1).toFloat()
+                                        val clampedX = change.position.x.coerceIn(0f, w)
+                                        val clampedY = change.position.y.coerceIn(0f, h)
+                                        pointerPos = Offset(clampedX, clampedY)
+
+                                        val cellCol = ((clampedX / w) * cols).toInt().coerceIn(0, cols - 1)
+                                        val cellRow = ((clampedY / h) * rows).toInt().coerceIn(0, rows - 1)
+                                        val cell = cellRow * cols + cellCol
+                                        if (cell != lastHapticCell) {
+                                            lastHapticCell = cell
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        }
+
+                                        val updated = gridDigits.toMutableList()
+                                        for (r in 0 until rows) {
+                                            for (c in 0 until cols) {
+                                                val idx = r * cols + c
+                                                val cx = (c + 0.5f) / cols * w
+                                                val cy = (r + 0.5f) / rows * h
+                                                val dist = hypot(cx - clampedX, cy - clampedY)
+                                                if (dist < w * 0.42f || (0..3).random() == 0) {
+                                                    updated[idx] = (0..9).random()
+                                                }
+                                            }
+                                        }
+                                        gridDigits = updated
+                                        val posMix = (clampedX.toInt() * 31 + clampedY.toInt()).and(0x7fffffff)
+                                        val sb = StringBuilder(10)
+                                        for (i in 0 until 10) {
+                                            val gridIdx = Math.floorMod(i * 13 + posMix, updated.size)
+                                            val digit = Math.floorMod(updated[gridIdx] + i * 3 + posMix, 10)
+                                            sb.append(digit)
+                                        }
+                                        seedText = sb.toString()
+                                        enabled = true
+                                    },
+                                )
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            val w = boxSize.width.coerceAtLeast(1).toFloat()
+                            val h = boxSize.height.coerceAtLeast(1).toFloat()
+                            val maxRadius = (w * 0.38f).coerceAtLeast(95f)
+                            for (row in 0 until rows) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    for (col in 0 until cols) {
+                                        val cx = (col + 0.5f) / cols * w
+                                        val cy = (row + 0.5f) / rows * h
+                                        val proximity = if (spotlightStrength > 0.01f && boxSize.width > 0) {
+                                            val d = hypot(cx - pointerPos.x, cy - pointerPos.y)
+                                            ((1f - (d / maxRadius)).coerceIn(0f, 1f)) * spotlightStrength
+                                        } else {
+                                            0f
+                                        }
+                                        val digitAlpha = 0.38f + proximity * 0.62f
+                                        val digitScale = 1f + proximity * 0.55f
+                                        Text(
+                                            text = gridDigits[row * cols + col].toString(),
+                                            color = Color.White.copy(alpha = digitAlpha),
+                                            fontSize = 13.sp,
+                                            fontWeight = if (proximity > 0.25f) FontWeight.Bold else FontWeight.Normal,
+                                            fontFamily = FontFamily.Monospace,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = digitScale
+                                                scaleY = digitScale
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = indexText,
+                        onValueChange = { indexText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Identity index") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = onDismiss) { Text("Cancel") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                val cleanSeed = seedText.trim()
+                                val idx = indexText.toIntOrNull() ?: 0
+                                if (cleanSeed.isNotEmpty()) {
+                                    saveSeedHistoryEntry(context, cleanSeed, idx)
+                                }
+                                onConfirm(enabled, cleanSeed, idx)
+                            }
+                        ) { Text("OK") }
+                    }
+                }
+            }
+        }
+    }
+
+    deleteCandidate?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteCandidate = null },
+            title = { Text("Delete seed from history?") },
+            text = { Text("Remove \"${target.first} #${target.second}\" from your saved seed history?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        removeSeedHistoryEntry(context, target.first, target.second)
+                        history = loadSeedHistory(context)
+                        deleteCandidate = null
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCandidate = null }) { Text("Keep") }
+            },
+        )
+    }
+}
+
+private const val SEED_HISTORY_PREFS = "lspatch_seed_history"
+private const val SEED_HISTORY_KEY = "entries"
+
+private fun loadSeedHistory(context: android.content.Context): List<Pair<String, Int>> {
+    val raw = context.getSharedPreferences(SEED_HISTORY_PREFS, android.content.Context.MODE_PRIVATE)
+        .getString(SEED_HISTORY_KEY, null) ?: return emptyList()
+    return runCatching {
+        val arr = org.json.JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "")
+                val sep = item.lastIndexOf('|')
+                if (sep > 0) {
+                    val seed = item.substring(0, sep)
+                    val idx = item.substring(sep + 1).toIntOrNull() ?: 0
+                    add(seed to idx)
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun persistSeedHistory(context: android.content.Context, entries: List<Pair<String, Int>>) {
+    val arr = org.json.JSONArray()
+    entries.take(20).forEach { (s, idx) -> arr.put("$s|$idx") }
+    context.getSharedPreferences(SEED_HISTORY_PREFS, android.content.Context.MODE_PRIVATE)
+        .edit()
+        .putString(SEED_HISTORY_KEY, arr.toString())
+        .apply()
+}
+
+private fun saveSeedHistoryEntry(context: android.content.Context, seed: String, index: Int) {
+    val current = loadSeedHistory(context).filterNot { it.first == seed && it.second == index }
+    persistSeedHistory(context, listOf(seed to index) + current)
+}
+
+private fun removeSeedHistoryEntry(context: android.content.Context, seed: String, index: Int) {
+    val updated = loadSeedHistory(context).filterNot { it.first == seed && it.second == index }
+    persistSeedHistory(context, updated)
 }

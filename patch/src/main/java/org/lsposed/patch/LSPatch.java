@@ -53,7 +53,7 @@ public class LSPatch {
     @Parameter(
             names = {"-l", "--sigbypasslv"},
             description =
-                    "Signature bypass level. 0 (disable), 1 (pm), 2 (pm+openat), 3 (pm+openat+svc, instruments raw-syscall apk reads; patches native code, so an app that verifies its own code may detect it -- prefer 2 unless it is not enough). default 0")
+                    "Signature bypass level. 0 (disable), 1 (pm), 2 (pm+openat), 3 (pm+openat+svc), 4 (Seccomp-BPF), 5 (Stealth GOT/PLT), 6 (Neon: Seccomp + IPackageManager proxy). default 0")
     private int sigbypassLevel = 0;
 
     @Parameter(

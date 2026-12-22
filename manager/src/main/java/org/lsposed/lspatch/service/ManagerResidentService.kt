@@ -129,6 +129,7 @@ class ManagerResidentService : Service() {
                     // present are different claims and only one of them is true at a time.
                     startAsForeground()
                 }
+                runCatching { org.lsposed.lspatch.manager.AutoBackupScheduler.runDueBackups(applicationContext) }
                 delay(CHECK_INTERVAL_MS)
             }
         }

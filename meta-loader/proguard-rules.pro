@@ -6,6 +6,10 @@
     <init>();
     *;
 }
+-keep class org.lsposed.lspatch.loader.DummyNotificationListenerService {
+    <init>();
+    *;
+}
 -keep class org.lsposed.lspatch.loader.LSPatchBackupProvider {
     <init>();
     *;

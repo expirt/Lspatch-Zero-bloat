@@ -76,6 +76,23 @@ public class StorageRedirector {
 
     private static final java.util.List<JavaCustomRule> sCustomRules = new java.util.ArrayList<>();
 
+    private static final String SD_EMULATED = "/storage/emulated/0";
+    private static final String SD_CARD = "/sdcard";
+    private static final String SD_EMULATED_DATA = "/storage/emulated/0/Android/data/";
+    private static final String SD_CARD_DATA = "/sdcard/Android/data/";
+    private static final String SD_EMULATED_OBB = "/storage/emulated/0/Android/obb/";
+    private static final String SD_CARD_OBB = "/sdcard/Android/obb/";
+
+    private static volatile String sDataUserPrefix;
+    private static volatile String sDataDataPrefix;
+    private static volatile String sExtDataEmulatedPrefix;
+    private static volatile String sExtDataSdcardPrefix;
+    private static volatile String sMappedInternalPrefix;
+    private static volatile String sMappedExtDataPrefix;
+
+    private static final java.util.Set<String> sEnsuredParents =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
     private static volatile long sLastLogTime = 0;
     private static final long LOG_MIN_INTERVAL_MS = 250;
 
@@ -379,6 +396,14 @@ public class StorageRedirector {
                 sContainerRoot = c;
             } else {
                 sContainerRoot = "/storage/emulated/0/" + c;
+            }
+            if (sPackageName != null && !sPackageName.isEmpty()) {
+                sDataUserPrefix = "/data/user/0/" + sPackageName;
+                sDataDataPrefix = "/data/data/" + sPackageName;
+                sExtDataEmulatedPrefix = SD_EMULATED + "/Android/data/" + sPackageName;
+                sExtDataSdcardPrefix = SD_CARD + "/Android/data/" + sPackageName;
+                sMappedInternalPrefix = sContainerRoot + "/data/data/" + sPackageName;
+                sMappedExtDataPrefix = sContainerRoot + "/Android/data/" + sPackageName;
             }
 
             sRedirectInternal = config.optBoolean("redirectInternal", true);
@@ -1069,29 +1094,32 @@ public class StorageRedirector {
         try {
             String path = normalizePath(rawPath);
 
+            boolean hasCustomRules = !sCustomRules.isEmpty();
             // 1. Idempotency guard for custom rules real destinations & their ancestors
-            for (JavaCustomRule rule : sCustomRules) {
-                if (pathMatchesPrefix(path, rule.realPrefix)) {
+            if (hasCustomRules) {
+                for (JavaCustomRule rule : sCustomRules) {
+                    if (pathMatchesPrefix(path, rule.realPrefix)) {
+                        return path;
+                    }
+                }
+                if (isAncestorOfRealPrefix(path)) {
                     return path;
                 }
-            }
-            if (isAncestorOfRealPrefix(path)) {
-                return path;
-            }
 
-            // 2. Custom rules (HIGHEST PRECEDENCE - SUPERIOR TO CONTAINER & EXEMPTIONS)
-            for (JavaCustomRule rule : sCustomRules) {
-                if (pathMatchesPrefix(path, rule.virtualPrefix)) {
-                    String mapped = rule.realPrefix + path.substring(rule.virtualPrefix.length());
-                    ensureParentDirs(mapped);
-                    logRedirection("CUSTOM_RULE", rawPath, mapped);
-                    return mapped;
+                // 2. Custom rules (HIGHEST PRECEDENCE - SUPERIOR TO CONTAINER & EXEMPTIONS)
+                for (JavaCustomRule rule : sCustomRules) {
+                    if (pathMatchesPrefix(path, rule.virtualPrefix)) {
+                        String mapped = rule.realPrefix + path.substring(rule.virtualPrefix.length());
+                        ensureParentDirs(mapped);
+                        logRedirection("CUSTOM_RULE", rawPath, mapped);
+                        return mapped;
+                    }
                 }
             }
 
             // Also check aliases (/sdcard, /storage/self/primary, etc.)
             String aliased = canonicalizeAlias(path);
-            if (!aliased.equals(path)) {
+            if (hasCustomRules && !aliased.equals(path)) {
                 for (JavaCustomRule rule : sCustomRules) {
                     if (pathMatchesPrefix(aliased, rule.realPrefix)) {
                         return aliased;
@@ -1147,103 +1175,41 @@ public class StorageRedirector {
             }
 
             String root = sContainerRoot;
-            String pkg = sPackageName;
 
             // 5. Internal Storage: /data/user/0/<pkg> or /data/data/<pkg>
-            if (sRedirectInternal && pkg != null && !pkg.isEmpty()) {
-                String p1 = "/data/user/0/" + pkg;
-                String p2 = "/data/data/" + pkg;
-                if (pathMatchesPrefix(path, p1)) {
-                    String mapped = root + "/data/data/" + pkg + path.substring(p1.length());
-                    for (JavaCustomRule rule : sCustomRules) {
-                        if (pathMatchesPrefix(mapped, rule.virtualPrefix)) {
-                            mapped = rule.realPrefix + mapped.substring(rule.virtualPrefix.length());
-                            break;
-                        }
-                    }
-                    ensureParentDirs(mapped);
-                    logRedirection("REDIRECT", rawPath, mapped);
-                    return mapped;
+            if (sRedirectInternal && sDataUserPrefix != null) {
+                if (pathMatchesPrefix(path, sDataUserPrefix)) {
+                    return finishMappedPath(rawPath, sMappedInternalPrefix + path.substring(sDataUserPrefix.length()));
                 }
-                if (pathMatchesPrefix(path, p2)) {
-                    String mapped = root + "/data/data/" + pkg + path.substring(p2.length());
-                    for (JavaCustomRule rule : sCustomRules) {
-                        if (pathMatchesPrefix(mapped, rule.virtualPrefix)) {
-                            mapped = rule.realPrefix + mapped.substring(rule.virtualPrefix.length());
-                            break;
-                        }
-                    }
-                    ensureParentDirs(mapped);
-                    logRedirection("REDIRECT", rawPath, mapped);
-                    return mapped;
+                if (pathMatchesPrefix(path, sDataDataPrefix)) {
+                    return finishMappedPath(rawPath, sMappedInternalPrefix + path.substring(sDataDataPrefix.length()));
                 }
             }
 
             // 6. External Storage
             if (sRedirectExternal) {
-                String sd1 = "/storage/emulated/0";
-                String sd2 = "/sdcard";
-
-                if (pkg != null && !pkg.isEmpty()) {
-                    String ext1 = sd1 + "/Android/data/" + pkg;
-                    String ext2 = sd2 + "/Android/data/" + pkg;
-                    if (pathMatchesPrefix(path, ext1)) {
-                        String mapped = root + "/Android/data/" + pkg + path.substring(ext1.length());
-                        for (JavaCustomRule rule : sCustomRules) {
-                            if (pathMatchesPrefix(mapped, rule.virtualPrefix)) {
-                                mapped = rule.realPrefix + mapped.substring(rule.virtualPrefix.length());
-                                break;
-                            }
-                        }
-                        ensureParentDirs(mapped);
-                        logRedirection("REDIRECT", rawPath, mapped);
-                        return mapped;
+                if (sExtDataEmulatedPrefix != null) {
+                    if (pathMatchesPrefix(path, sExtDataEmulatedPrefix)) {
+                        return finishMappedPath(rawPath, sMappedExtDataPrefix + path.substring(sExtDataEmulatedPrefix.length()));
                     }
-                    if (pathMatchesPrefix(path, ext2)) {
-                        String mapped = root + "/Android/data/" + pkg + path.substring(ext2.length());
-                        for (JavaCustomRule rule : sCustomRules) {
-                            if (pathMatchesPrefix(mapped, rule.virtualPrefix)) {
-                                mapped = rule.realPrefix + mapped.substring(rule.virtualPrefix.length());
-                                break;
-                            }
-                        }
-                        ensureParentDirs(mapped);
-                        logRedirection("REDIRECT", rawPath, mapped);
-                        return mapped;
+                    if (pathMatchesPrefix(path, sExtDataSdcardPrefix)) {
+                        return finishMappedPath(rawPath, sMappedExtDataPrefix + path.substring(sExtDataSdcardPrefix.length()));
                     }
                 }
 
                 // Never capture other apps' private data/obb
-                if (path.startsWith(sd1 + "/Android/data/")
-                        || path.startsWith(sd2 + "/Android/data/")
-                        || path.startsWith(sd1 + "/Android/obb/")
-                        || path.startsWith(sd2 + "/Android/obb/")) {
+                if (path.startsWith(SD_EMULATED_DATA)
+                        || path.startsWith(SD_CARD_DATA)
+                        || path.startsWith(SD_EMULATED_OBB)
+                        || path.startsWith(SD_CARD_OBB)) {
                     return rawPath;
                 }
 
-                if (pathMatchesPrefix(path, sd1)) {
-                    String mapped = root + path.substring(sd1.length());
-                    for (JavaCustomRule rule : sCustomRules) {
-                        if (pathMatchesPrefix(mapped, rule.virtualPrefix)) {
-                            mapped = rule.realPrefix + mapped.substring(rule.virtualPrefix.length());
-                            break;
-                        }
-                    }
-                    ensureParentDirs(mapped);
-                    logRedirection("REDIRECT", rawPath, mapped);
-                    return mapped;
+                if (pathMatchesPrefix(path, SD_EMULATED)) {
+                    return finishMappedPath(rawPath, root + path.substring(SD_EMULATED.length()));
                 }
-                if (pathMatchesPrefix(path, sd2)) {
-                    String mapped = root + path.substring(sd2.length());
-                    for (JavaCustomRule rule : sCustomRules) {
-                        if (pathMatchesPrefix(mapped, rule.virtualPrefix)) {
-                            mapped = rule.realPrefix + mapped.substring(rule.virtualPrefix.length());
-                            break;
-                        }
-                    }
-                    ensureParentDirs(mapped);
-                    logRedirection("REDIRECT", rawPath, mapped);
-                    return mapped;
+                if (pathMatchesPrefix(path, SD_CARD)) {
+                    return finishMappedPath(rawPath, root + path.substring(SD_CARD.length()));
                 }
             }
 
@@ -1260,12 +1226,33 @@ public class StorageRedirector {
         return new File(mapped);
     }
 
+    private static String finishMappedPath(String rawPath, String mapped) {
+        if (!sCustomRules.isEmpty()) {
+            for (JavaCustomRule rule : sCustomRules) {
+                if (pathMatchesPrefix(mapped, rule.virtualPrefix)) {
+                    mapped = rule.realPrefix + mapped.substring(rule.virtualPrefix.length());
+                    break;
+                }
+            }
+        }
+        ensureParentDirs(mapped);
+        logRedirection("REDIRECT", rawPath, mapped);
+        return mapped;
+    }
+
     private static void ensureParentDirs(String filePath) {
         try {
-            File f = new File(filePath);
-            File parent = f.getParentFile();
-            if (parent != null && !parent.exists()) {
+            int lastSlash = filePath.lastIndexOf('/');
+            if (lastSlash <= 0) return;
+            String parentPath = filePath.substring(0, lastSlash);
+            if (sEnsuredParents.contains(parentPath)) return;
+            File parent = new File(parentPath);
+            if (!parent.exists()) {
                 parent.mkdirs();
+            }
+            if (parent.exists()) {
+                if (sEnsuredParents.size() > 512) sEnsuredParents.clear();
+                sEnsuredParents.add(parentPath);
             }
         } catch (Throwable ignored) {
         }

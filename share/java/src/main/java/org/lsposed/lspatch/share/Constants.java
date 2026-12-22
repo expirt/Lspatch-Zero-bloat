@@ -22,6 +22,7 @@ public class Constants {
     final static public String BACKUP_PROVIDER_AUTHORITY_SUFFIX = ".lspatch.backup";
     final static public String MANAGER_CONFIG_AUTHORITY_SUFFIX = ".lspatch.config";
     final static public String DUMMY_ACCESSIBILITY_SERVICE_CLASS = "org.lsposed.lspatch.loader.DummyAccessibilityService";
+    final static public String DUMMY_NOTIFICATION_LISTENER_SERVICE_CLASS = "org.lsposed.lspatch.loader.DummyNotificationListenerService";
     final static public String MANAGER_PACKAGE_NAME = "org.expirt.lspatch";
 
     final static public String MANAGER_SERVICE_NAME = "org.lsposed.lspatch.manager.ModuleService";
@@ -100,5 +101,13 @@ public class Constants {
     // (to slip past the libc __openat redirect of level 2) has those svc sites instrumented so the
     // read is still pointed at the stored original. See patch-loader bypass_sig.cpp.
     final static public int SIGBYPASS_LV_PM_OPENAT_SVC = 3;
-    final static public int SIGBYPASS_LV_MAX = 4;
+    // Level 4 uses pure Seccomp-BPF (arm64) to trap openat/openat2 syscalls via SIGSYS and redirect
+    // them through an executable ori_syscall_page -- zero libc inline hooks, zero app .text patches.
+    final static public int SIGBYPASS_LV_SECCOMP = 4;
+    // Level 5 (Stealth) redirects openat/open/fopen via GOT/PLT patching on app-owned native libs
+    // without rewriting libc .text or app .text. Best paired with manager mode.
+    final static public int SIGBYPASS_LV_STEALTH = 5;
+    // Level 6 (Neon) combines enhanced Seccomp-BPF with hardened Binder/PackageManager Java proxies.
+    final static public int SIGBYPASS_LV_NEON = 6;
+    final static public int SIGBYPASS_LV_MAX = 7;
 }

@@ -2,7 +2,8 @@ package org.lsposed.lspatch.service;
 
 import android.content.Context;
 import android.util.Log;
-import com.google.gson.Gson;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -38,8 +39,6 @@ class ModuleSnapshot {
 
     /** Bumped when the shape below changes; an older or newer file is ignored rather than guessed at. */
     private static final int FORMAT = 1;
-
-    private static final Gson GSON = new Gson();
 
     /**
      * One module, as much of it as survives without the manager.
@@ -88,13 +87,27 @@ class ModuleSnapshot {
         if (!file.isFile()) return;
         try {
             var text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-            var parsed = GSON.fromJson(text, File_.class);
-            if (parsed == null || parsed.format != FORMAT || parsed.modules == null) {
+            var root = new JSONObject(text);
+            int format = root.optInt("format", -1);
+            JSONArray modulesArr = root.optJSONArray("modules");
+            if (format != FORMAT || modulesArr == null) {
                 Log.i(TAG, "Ignoring a module snapshot this loader does not understand");
                 return;
             }
-            for (var entry : parsed.modules) {
-                if (entry != null && entry.packageName != null) entries.put(entry.packageName, entry);
+            for (int i = 0; i < modulesArr.length(); i++) {
+                JSONObject o = modulesArr.optJSONObject(i);
+                if (o == null) continue;
+                String pkg = o.optString("packageName", null);
+                if (pkg == null || pkg.isEmpty()) continue;
+                var entry = new Entry();
+                entry.packageName = pkg;
+                entry.apkPath = o.isNull("apkPath") ? null : o.optString("apkPath", null);
+                entry.appId = o.optInt("appId", 0);
+                entry.versionCode = o.optLong("versionCode", 0L);
+                entry.legacy = o.optBoolean("legacy", false);
+                entry.sourceDir = o.isNull("sourceDir") ? null : o.optString("sourceDir", null);
+                entry.nativeLibraryDir = o.isNull("nativeLibraryDir") ? null : o.optString("nativeLibraryDir", null);
+                entries.put(entry.packageName, entry);
             }
             Log.i(TAG, "Module snapshot holds " + entries.size() + " module(s)");
         } catch (Throwable t) {
@@ -131,17 +144,29 @@ class ModuleSnapshot {
     }
 
     private void write() {
-        var payload = new File_();
-        payload.format = FORMAT;
-        payload.writtenAt = System.currentTimeMillis();
-        payload.modules = new ArrayList<>(entries.values());
         try {
             var dir = file.getParentFile();
             if (dir != null) dir.mkdirs();
+            var root = new JSONObject();
+            root.put("format", FORMAT);
+            root.put("writtenAt", System.currentTimeMillis());
+            var arr = new JSONArray();
+            for (var entry : entries.values()) {
+                var o = new JSONObject();
+                o.put("packageName", entry.packageName);
+                o.put("apkPath", entry.apkPath);
+                o.put("appId", entry.appId);
+                o.put("versionCode", entry.versionCode);
+                o.put("legacy", entry.legacy);
+                if (entry.sourceDir != null) o.put("sourceDir", entry.sourceDir);
+                if (entry.nativeLibraryDir != null) o.put("nativeLibraryDir", entry.nativeLibraryDir);
+                arr.put(o);
+            }
+            root.put("modules", arr);
             // Written beside the target and moved into place, so a process killed mid-write leaves the
             // previous snapshot intact rather than a truncated one.
             var tmp = new File(file.getPath() + ".tmp");
-            Files.write(tmp.toPath(), GSON.toJson(payload).getBytes(StandardCharsets.UTF_8));
+            Files.write(tmp.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
             if (!tmp.renameTo(file)) {
                 Files.deleteIfExists(tmp.toPath());
                 Log.w(TAG, "Could not replace the module snapshot");

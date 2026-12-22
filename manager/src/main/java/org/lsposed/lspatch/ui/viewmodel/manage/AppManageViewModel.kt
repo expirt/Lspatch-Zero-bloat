@@ -96,8 +96,11 @@ class AppManageViewModel : ViewModel() {
         Log.i(TAG, "Perform optimize for ${appInfo.app.packageName}")
         lastOptimized = appInfo.app.packageName
         optimizeState = ProcessingState.Processing
+        val mode =
+            if (ShizukuApi.isSpeedProfileEnabled(appInfo.app.packageName)) "speed"
+            else "verify"
         val result = withContext(Dispatchers.IO) {
-            ShizukuApi.performDexOptMode(appInfo.app.packageName)
+            ShizukuApi.performDexOptMode(appInfo.app.packageName, mode)
         }
         optimizeState = ProcessingState.Done(result)
     }

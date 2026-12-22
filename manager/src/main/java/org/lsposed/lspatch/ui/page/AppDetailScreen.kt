@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Upgrade
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -144,6 +146,11 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
         mutableStateOf(File("/storage/emulated/0/.lspatch_logs", "$packageName.auth_log").exists())
     }
     var showSignInLogDialog by rememberSaveable { mutableStateOf(false) }
+    var showKeepAliveDialog by rememberSaveable { mutableStateOf(false) }
+    var keepAliveListener by rememberSaveable { mutableStateOf(true) }
+    var keepAlivePhantom by rememberSaveable { mutableStateOf(false) }
+    var keepAliveRunning by remember { mutableStateOf(false) }
+    var keepAliveOutput by remember { mutableStateOf<String?>(null) }
 
     val applied = stringResource(R.string.appdetail_scope_applied)
     val applyFailed = stringResource(R.string.appdetail_scope_failed)
@@ -319,86 +326,6 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
                 )
             }
 
-            item { DetailSectionLabel(stringResource(R.string.appdetail_modules), Icons.Rounded.Extension) }
-
-            if (viewModel.candidates.isEmpty()) {
-                item {
-                    PanelEmptyState(
-                        icon = Icons.Rounded.Extension,
-                        text = stringResource(R.string.appdetail_no_modules),
-                    )
-                }
-            } else {
-                items@ for (module in viewModel.candidates) {
-                    item(key = module.packageName) {
-                        val chosen = module.packageName in viewModel.draft
-                        ModuleRow(
-                            name = module.label,
-                            versionName = module.versionName.orEmpty(),
-                            description = module.manifest?.description.orEmpty(),
-                            icon = {
-                                val bitmap = module.icon
-                                if (bitmap != null) {
-                                    Icon(
-                                        bitmap = bitmap,
-                                        contentDescription = null,
-                                        tint = Color.Unspecified,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.Extension,
-                                        contentDescription = null,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                            },
-                            apiBadge = { ApiBadge(label = "API", value = module.apiVersion.toString()) },
-                            selected = chosen,
-                            // Reserved for a module that genuinely cannot be used -- one whose apk
-                            // could not be read out of the host. Dimming "not selected" would grey
-                            // out most of a long list and say nothing.
-                            dimmed = !module.usable,
-                            note =
-                                if (!module.usable) {
-                                    { Text(stringResource(R.string.patch_module_unreadable)) }
-                                } else null,
-                            onClick = { if (module.usable) viewModel.toggle(module.packageName) },
-                            onIconClick = { if (module.usable) viewModel.toggle(module.packageName) },
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        )
-                    }
-                }
-            }
-
-            // Only Integrated: a Local module has to be installed for the manager to serve it, so
-            // there is nothing an apk from storage could contribute. An honest difference between
-            // the modes, not a cosmetic one.
-            if (mode == PatchMode.Integrated) {
-                item {
-                    ActionDrawerItem(
-                        icon = Icons.Rounded.FolderOpen,
-                        title = stringResource(R.string.patch_modules_add_storage),
-                        subtitle = null,
-                    ) {
-                        storageLauncher.launch(APK_AND_BUNDLE_TYPES)
-                    }
-                }
-            } else {
-                item {
-                    ActionDrawerItem(
-                        icon = Icons.Rounded.Extension,
-                        title = stringResource(R.string.patch_modules_add_installed),
-                        subtitle = stringResource(R.string.manage_module_scope_desc),
-                    ) {
-                        navigator.go(SelectModules(packageName, viewModel.draft.toList()))
-                    }
-                }
-            }
-
             item {
                 DetailSectionLabel(stringResource(R.string.appdetail_actions), Icons.Rounded.AutoAwesome)
                 DetailCard {
@@ -547,12 +474,100 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
                     }
                     HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
                     ActionDrawerItem(
+                        icon = Icons.Rounded.Shield,
+                        title = "Keep Alive & Background Grant",
+                        subtitle = "Whitelist battery, appops, active bucket, notification listener & phantom procs via Shizuku",
+                    ) {
+                        keepAliveOutput = null
+                        showKeepAliveDialog = true
+                    }
+                    ActionDrawerItem(
                         icon = Icons.Rounded.SettingsBackupRestore,
                         title = stringResource(R.string.manage_restore_original),
                         subtitle = stringResource(R.string.manage_restore_desc),
                         tint = MaterialTheme.colorScheme.error,
                     ) {
                         showRestore = true
+                    }
+                }
+            }
+
+            item { DetailSectionLabel(stringResource(R.string.appdetail_modules), Icons.Rounded.Extension) }
+
+            if (viewModel.candidates.isEmpty()) {
+                item {
+                    PanelEmptyState(
+                        icon = Icons.Rounded.Extension,
+                        text = stringResource(R.string.appdetail_no_modules),
+                    )
+                }
+            } else {
+                items@ for (module in viewModel.candidates) {
+                    item(key = module.packageName) {
+                        val chosen = module.packageName in viewModel.draft
+                        ModuleRow(
+                            name = module.label,
+                            versionName = module.versionName.orEmpty(),
+                            description = module.manifest?.description.orEmpty(),
+                            icon = {
+                                val bitmap = module.icon
+                                if (bitmap != null) {
+                                    Icon(
+                                        bitmap = bitmap,
+                                        contentDescription = null,
+                                        tint = Color.Unspecified,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.Extension,
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            },
+                            apiBadge = { ApiBadge(label = "API", value = module.apiVersion.toString()) },
+                            selected = chosen,
+                            // Reserved for a module that genuinely cannot be used -- one whose apk
+                            // could not be read out of the host. Dimming "not selected" would grey
+                            // out most of a long list and say nothing.
+                            dimmed = !module.usable,
+                            note =
+                                if (!module.usable) {
+                                    { Text(stringResource(R.string.patch_module_unreadable)) }
+                                } else null,
+                            onClick = { if (module.usable) viewModel.toggle(module.packageName) },
+                            onIconClick = { if (module.usable) viewModel.toggle(module.packageName) },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        )
+                    }
+                }
+            }
+
+            // Only Integrated: a Local module has to be installed for the manager to serve it, so
+            // there is nothing an apk from storage could contribute. An honest difference between
+            // the modes, not a cosmetic one.
+            if (mode == PatchMode.Integrated) {
+                item {
+                    ActionDrawerItem(
+                        icon = Icons.Rounded.FolderOpen,
+                        title = stringResource(R.string.patch_modules_add_storage),
+                        subtitle = null,
+                    ) {
+                        storageLauncher.launch(APK_AND_BUNDLE_TYPES)
+                    }
+                }
+            } else {
+                item {
+                    ActionDrawerItem(
+                        icon = Icons.Rounded.Extension,
+                        title = stringResource(R.string.patch_modules_add_installed),
+                        subtitle = stringResource(R.string.manage_module_scope_desc),
+                    ) {
+                        navigator.go(SelectModules(packageName, viewModel.draft.toList()))
                     }
                 }
             }
@@ -645,8 +660,12 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
     }
 
     if (showRestore) {
+        val hasEmbeddedOriginal = remember(app.app.sourceDir) {
+            org.lsposed.lspatch.data.repository.PatchInputs.hasEmbeddedOriginal(app)
+        }
         RestoreConfirm(
             label = app.label,
+            hasEmbeddedOriginal = hasEmbeddedOriginal,
             onDismiss = { showRestore = false },
             onConfirm = {
                 showRestore = false
@@ -675,6 +694,83 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
             dismissButton = {
                 TextButton(onClick = { showLeave = false }) {
                     Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showKeepAliveDialog) {
+        SharedAlertDialog(
+            onDismissRequest = { if (!keepAliveRunning) showKeepAliveDialog = false },
+            title = { Text("Keep Alive & Background Grant") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "Whitelists $packageName from Doze/battery restrictions, sets active standby bucket, and allows background execution via Shizuku.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = !keepAliveRunning) {
+                            keepAliveListener = !keepAliveListener
+                        },
+                    ) {
+                        Checkbox(
+                            checked = keepAliveListener,
+                            onCheckedChange = { if (!keepAliveRunning) keepAliveListener = it },
+                        )
+                        Text("Grant notification listener access", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = !keepAliveRunning) {
+                            keepAlivePhantom = !keepAlivePhantom
+                        },
+                    ) {
+                        Checkbox(
+                            checked = keepAlivePhantom,
+                            onCheckedChange = { if (!keepAliveRunning) keepAlivePhantom = it },
+                        )
+                        Text("Disable phantom process killer (global)", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (keepAliveOutput != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = keepAliveOutput.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !keepAliveRunning,
+                    onClick = {
+                        keepAliveRunning = true
+                        keepAliveOutput = "Applying via Shizuku..."
+                        scope.launch {
+                            val result = org.lsposed.lspatch.util.ShizukuApi.applyKeepAliveGrant(
+                                context,
+                                packageName,
+                                keepAliveListener,
+                                keepAlivePhantom,
+                            )
+                            keepAliveOutput = result
+                            keepAliveRunning = false
+                        }
+                    },
+                ) {
+                    Text(if (keepAliveRunning) "Applying..." else "Apply")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !keepAliveRunning,
+                    onClick = { showKeepAliveDialog = false },
+                ) {
+                    Text(stringResource(android.R.string.cancel))
                 }
             },
         )
@@ -950,16 +1046,31 @@ private fun ApplyBar(
  * the signatures differ, so Android cannot swap one build for the other.
  */
 @Composable
-private fun RestoreConfirm(label: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun RestoreConfirm(
+    label: String,
+    hasEmbeddedOriginal: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
     SharedAlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.SettingsBackupRestore, contentDescription = null) },
-        title = { Text(stringResource(R.string.manage_restore_title, label)) },
-        text = { Text(stringResource(R.string.manage_restore_text, label)) },
+        title = {
+            Text(
+                if (hasEmbeddedOriginal) stringResource(R.string.manage_restore_title, label)
+                else "Unpatch $label?"
+            )
+        },
+        text = {
+            Text(
+                if (hasEmbeddedOriginal) stringResource(R.string.manage_restore_text, label)
+                else "This build does not contain an embedded original APK. LSPatch will strip all loader files, hooks, and metadata from $label and update it in-place."
+            )
+        },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text(
-                    text = stringResource(R.string.manage_restore_confirm),
+                    text = if (hasEmbeddedOriginal) stringResource(R.string.manage_restore_confirm) else "Unpatch",
                     color = MaterialTheme.colorScheme.error,
                 )
             }

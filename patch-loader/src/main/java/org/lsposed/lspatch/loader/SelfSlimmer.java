@@ -52,11 +52,17 @@ public final class SelfSlimmer {
             String sourceDir = context.getApplicationInfo().sourceDir;
             if (sourceDir == null) return;
 
+            File noBackupMarker = BackupRestorer.noBackupMarkerFile(context, sourceDir);
+            if (noBackupMarker.exists()) return;
+
             long crc = -1L;
             try (ZipFile zf = new ZipFile(sourceDir)) {
                 ZipEntry entry = zf.getEntry(Constants.BACKUP_ASSET_PATH);
                 if (entry == null) {
                     cleanupDownloadedSlimApks(context);
+                    File parent = noBackupMarker.getParentFile();
+                    if (parent != null && !parent.exists()) parent.mkdirs();
+                    try { noBackupMarker.createNewFile(); } catch (Throwable ignored) {}
                     return;
                 }
                 crc = entry.getCrc();

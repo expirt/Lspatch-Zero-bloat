@@ -23,16 +23,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,6 +50,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -71,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.launch
 import org.lsposed.lspatch.data.model.PatchMode
 import org.lsposed.lspatch.data.model.mode
@@ -289,9 +294,10 @@ private fun AppBackupsBottomSheet(
     val containerPath = remember(pkg) { BackupManager.getEffectiveContainerPath(pkg, config) }
 
     var backups by remember { mutableStateOf<List<BackupEntry>>(emptyList()) }
-    var cloudBackups by remember { mutableStateOf<List<org.lsposed.lspatch.manager.DriveBackupEntry>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showSmartScanDialog by remember { mutableStateOf(false) }
+    var overwriteBackup by remember { mutableStateOf(org.lsposed.lspatch.manager.GitHubBackupManager.isOverwriteEnabled()) }
     var renameTarget by remember { mutableStateOf<BackupEntry?>(null) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var statusError by remember { mutableStateOf(false) }
@@ -393,8 +399,6 @@ private fun AppBackupsBottomSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            var overwriteBackup by remember { mutableStateOf(org.lsposed.lspatch.manager.GoogleDriveManager.isOverwriteEnabled()) }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -458,6 +462,17 @@ private fun AppBackupsBottomSheet(
             }
 
             OutlinedButton(
+                onClick = { showSmartScanDialog = true },
+                enabled = !busy,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Scan Important Files Only")
+            }
+
+            OutlinedButton(
                 onClick = { nav.go(org.lsposed.lspatch.ui.navigation.BuiltInFilePicker(requestedBy = "backup_restore_direct", title = "Restore Backup (.zip)", extensions = listOf("zip"))) },
                 enabled = !busy,
                 shape = RoundedCornerShape(50),
@@ -508,7 +523,7 @@ private fun AppBackupsBottomSheet(
                                 )
                                 .clickable {
                                     overwriteBackup = isOv
-                                    org.lsposed.lspatch.manager.GoogleDriveManager.setOverwriteEnabled(isOv)
+                                    org.lsposed.lspatch.manager.GitHubBackupManager.setOverwriteEnabled(isOv)
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -634,88 +649,100 @@ private fun AppBackupsBottomSheet(
                     modifier = Modifier.padding(vertical = 16.dp),
                 )
             } else {
-                val dateFmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     backups.forEach { entry ->
-                        Row(
+                        Column(
                             modifier =
                                 Modifier.fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = entry.name.removeSuffix(".zip"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${Formatter.formatShortFileSize(context, entry.sizeBytes)} • ${dateFmt.format(Date(entry.lastModified))}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(
-                                enabled = !busy,
-                                onClick = {
-                                    scope.launch {
-                                        busy = true
-                                        statusMsg = null
-                                        BackupManager.restoreApp(pkg, entry.documentUri, containerPath)
-                                            .onSuccess { count ->
-                                                statusError = false
-                                                statusMsg = "Restored $count files"
-                                            }
-                                            .onFailure {
-                                                statusError = true
-                                                statusMsg = it.message ?: "Restore failed"
-                                            }
-                                        busy = false
-                                    }
-                                },
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Rounded.Restore, contentDescription = "Restore")
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = entry.name.removeSuffix(".zip"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = Formatter.formatShortFileSize(context, entry.sizeBytes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(
+                                    enabled = !busy,
+                                    onClick = {
+                                        scope.launch {
+                                            busy = true
+                                            statusMsg = null
+                                            BackupManager.restoreApp(pkg, entry.documentUri, containerPath)
+                                                .onSuccess { count ->
+                                                    statusError = false
+                                                    statusMsg = "Restored $count files"
+                                                }
+                                                .onFailure {
+                                                    statusError = true
+                                                    statusMsg = it.message ?: "Restore failed"
+                                                }
+                                            busy = false
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Restore, contentDescription = "Restore")
+                                }
+
+                                IconButton(
+                                    enabled = !busy,
+                                    onClick = { renameTarget = entry },
+                                ) {
+                                    Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = "Rename")
+                                }
+                                IconButton(
+                                    enabled = !busy,
+                                    onClick = {
+                                        val send = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/zip"
+                                            putExtra(Intent.EXTRA_STREAM, entry.documentUri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(send, "Export Backup"))
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = "Export")
+                                }
+                                IconButton(
+                                    enabled = !busy,
+                                    onClick = {
+                                        scope.launch {
+                                            BackupManager.deleteBackup(entry)
+                                            refresh()
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "Delete",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
-                
-                            IconButton(
-                                enabled = !busy,
-                                onClick = { renameTarget = entry },
-                            ) {
-                                Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = "Rename")
-                            }
-                            IconButton(
-                                enabled = !busy,
-                                onClick = {
-                                    val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "application/zip"
-                                        putExtra(Intent.EXTRA_STREAM, entry.documentUri)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    runCatching {
-                                        context.startActivity(Intent.createChooser(send, "Export Backup"))
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Export")
-                            }
-                            IconButton(
-                                enabled = !busy,
-                                onClick = {
-                                    scope.launch {
-                                        BackupManager.deleteBackup(entry)
-                                        refresh()
-                                    }
-                                },
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Delete,
-                                    contentDescription = "Delete",
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
+                            if (entry.lastModified > 0L) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    BackupTimestampPill(timestampMs = entry.lastModified)
+                                }
                             }
                         }
                     }
@@ -729,7 +756,7 @@ private fun AppBackupsBottomSheet(
 
 
     if (showCreateDialog) {
-        var name by remember { mutableStateOf(BackupManager.defaultBackupName()) }
+        var name by remember { mutableStateOf(if (overwriteBackup) "backup" else BackupManager.defaultBackupName()) }
         var scopes by remember { mutableStateOf<org.lsposed.lspatch.manager.BackupScopes?>(null) }
         var selectedInternal by remember { mutableStateOf(setOf<String>()) }
         var selectedExternal by remember { mutableStateOf(setOf<String>()) }
@@ -833,12 +860,14 @@ private fun AppBackupsBottomSheet(
                     enabled = scopes != null && (selectedInternal.isNotEmpty() || selectedExternal.isNotEmpty()),
                     onClick = {
                         showCreateDialog = false
+                        BackupManager.saveScopes(pkg, selectedInternal.toList(), selectedExternal.toList())
                         scope.launch {
                             busy = true
                             statusMsg = null
+                            val effectiveName = if (overwriteBackup) "backup" else name
                             BackupManager.backupApp(
                                 packageName = pkg,
-                                backupName = name,
+                                backupName = effectiveName,
                                 containerPath = containerPath,
                                 selectedInternalDirs = selectedInternal.toList(),
                                 selectedExternalPaths = selectedExternal.toList(),
@@ -859,6 +888,19 @@ private fun AppBackupsBottomSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showSmartScanDialog) {
+        org.lsposed.lspatch.ui.component.SmartBackupScanDialog(
+            pkg = pkg,
+            containerPath = containerPath,
+            onDismiss = { showSmartScanDialog = false },
+            onSaved = { summary ->
+                showSmartScanDialog = false
+                statusError = false
+                statusMsg = summary
             },
         )
     }
@@ -895,4 +937,56 @@ private fun AppBackupsBottomSheet(
             },
         )
     }
+}
+
+@Composable
+internal fun BackupTimestampPill(
+    timestampMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val formatted = remember(timestampMs) {
+        SimpleDateFormat("yy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestampMs))
+    }
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Schedule,
+                contentDescription = null,
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                text = formatted,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
+}
+
+internal fun parseIsoTimestampMs(iso: String): Long? {
+    if (iso.isBlank()) return null
+    val patterns = arrayOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+        "yyyy-MM-dd'T'HH:mm:ssX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+    )
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(iso)?.time
+        }.getOrNull()
+        if (parsed != null) return parsed
+    }
+    return null
 }

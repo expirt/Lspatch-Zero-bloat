@@ -149,10 +149,13 @@ class NewPatchViewModel(private val token: String) : ViewModel() {
     fun setKeepAbis(abis: List<String>) = mutate { it.copy(keepAbis = abis) }
 
     fun setSslUnpinning(value: Boolean) = mutate { it.copy(sslUnpinning = value) }
+    fun setSpeedProfileCompile(value: Boolean) = mutate { it.copy(speedProfileCompile = value) }
+    fun setLiveMemoryEditor(value: Boolean) = mutate { it.copy(liveMemoryEditor = value) }
 
     fun setCrashDebugger(value: Boolean) = mutate { it.copy(crashDebugger = value) }
 
     fun setAccessibilityDummy(value: Boolean) = mutate { it.copy(accessibilityDummy = value) }
+    fun setNotificationListenerDummy(value: Boolean) = mutate { it.copy(notificationListenerDummy = value) }
 
     fun setCustomIconPath(path: String?) = mutate { it.copy(customIconPath = path) }
 
