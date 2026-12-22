@@ -519,13 +519,13 @@ static JNINativeMethod gMemoryMethods[] = {
 }  // namespace
 
 void RegisterMemoryEditor(JNIEnv* env) {
-    auto clazz = Context::GetInstance()->FindClassFromCurrentLoader(
+    auto clazz = PatchLoader::Context::GetInstance()->FindClassFromCurrentLoader(
         env, "org.lsposed.lspatch.loader.LiveMemoryEditor");
     if (!clazz) {
         MEM_LOGE("Failed to find LiveMemoryEditor class");
         return;
     }
-    if (env->RegisterNatives(clazz, gMemoryMethods,
+    if (env->RegisterNatives(clazz.get(), gMemoryMethods,
                              sizeof(gMemoryMethods) / sizeof(gMemoryMethods[0])) != 0) {
         MEM_LOGE("Failed to register LiveMemoryEditor natives");
     } else {
