@@ -33,10 +33,14 @@ jobs:
 
     - name: Sanitize gradle.properties for CI
       run: |
-        sed -i '/android\.aapt2FromMavenOverride/d' gradle.properties
-        sed -i 's|-Djava\.io\.tmpdir=[^ ]*||g' gradle.properties
-        sed -i 's|-Dorg\.sqlite\.lib\.path=[^ ]*||g' gradle.properties
-        sed -i 's|-Dorg\.sqlite\.tmpdir=[^ ]*||g' gradle.properties
+        for f in gradle.properties core/gradle.properties; do
+          if [ -f "$f" ]; then
+            sed -i '/android\.aapt2FromMavenOverride/d' "$f"
+            sed -i 's|-Djava\.io\.tmpdir=[^ ]*||g' "$f"
+            sed -i 's|-Dorg\.sqlite\.lib\.path=[^ ]*||g' "$f"
+            sed -i 's|-Dorg\.sqlite\.tmpdir=[^ ]*||g' "$f"
+          fi
+        done
 
     - name: Write signing key
       if: github.event_name != 'pull_request'
