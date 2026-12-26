@@ -33,7 +33,7 @@ public final class MicroGSupport {
 
     private static final String TAG = "LSPatch-MicroG";
     private static final AtomicBoolean CHECKED = new AtomicBoolean(false);
-    private static volatile String vendorPrefix = "app.revanced";
+    private static volatile String vendorPrefix = "app.morphe";
 
     private MicroGSupport() {}
 
@@ -71,7 +71,7 @@ public final class MicroGSupport {
         if (info == null) {
             Log.w(TAG, "GmsCore package (" + gmsPackage + ") is not installed");
             if (activity.isFinishing() || activity.isDestroyed()) return;
-            String downloadUrl = "app.revanced".equals(vendorPrefix)
+            String downloadUrl = ("app.morphe".equals(vendorPrefix) || "app.revanced".equals(vendorPrefix))
                     ? "https://morphe.software/microg"
                     : "https://github.com/microg/GmsCore/releases";
             try {

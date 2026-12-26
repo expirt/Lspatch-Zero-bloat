@@ -140,7 +140,7 @@ sequenceDiagram
 
 **How it works:** The patcher runs a streaming DEX pass over every `classesN.dex` using `dexlib2`. For each class and method:
 
-1. **String Rewriting** — `const-string` instructions referencing Google Play Services packages, permissions, intent actions, content provider authorities, and capabilities are rewritten from `com.google.*` to `<vendor>.*` (default: `app.revanced`). The full list of ~150 targets is defined in `MicroGConstants.java`. Content URIs (`content://<authority>/...`) and the `subscribedfeeds` provider are handled as special cases.
+1. **String Rewriting** — `const-string` instructions referencing Google Play Services packages, permissions, intent actions, content provider authorities, and capabilities are rewritten from `com.google.*` to `<vendor>.*` (default: `app.morphe`). The full list of ~150 targets is defined in `MicroGConstants.java`. Content URIs (`content://<authority>/...`) and the `subscribedfeeds` provider are handled as special cases.
 
 2. **Method Fingerprinting** — Methods matching the signatures of `isGooglePlayServicesAvailable`, `GooglePlayUtility`, and `ServiceCheck` are identified by name, parameters, return type, access flags, and string literals in their body. Matched methods are replaced with stubs that return `0` (SUCCESS) or `return-void`.
 
@@ -148,7 +148,7 @@ sequenceDiagram
 
 4. **Idempotency** — Strings already prefixed with the vendor name are skipped, preventing corruption on re-patch.
 
-**CLI:** `--microg` enables integration; `--microg-vendor <prefix>` sets the vendor (default: `app.revanced`).
+**CLI:** `--microg` enables integration; `--microg-vendor <prefix>` sets the vendor (default: `app.morphe`).
 
 **At runtime**, `MicroGSupport.init()` hooks `Activity.onStart` to verify on first launch that the MicroG GmsCore package is installed and prompt the user to whitelist it from battery optimizations. `MicroGLogger` provides diagnostic logging.
 
@@ -371,7 +371,7 @@ java -jar lspatch.jar <apk> [options]
 | Flag | Description |
 |---|---|
 | `--microg` | Enable MicroG integration |
-| `--microg-vendor <prefix>` | MicroG vendor prefix (default: `app.revanced`) |
+| `--microg-vendor <prefix>` | MicroG vendor prefix (default: `app.morphe`) |
 | `--gms-replacement <pkg>` | Redirect GMS traffic to replacement |
 | `--fake-signature` | Declare fake-signature for ROM spoofing |
 | `--storage-redirect` | Enable storage redirection |

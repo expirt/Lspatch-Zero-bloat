@@ -205,8 +205,8 @@ public class LSPatch {
 
     @Parameter(
             names = {"--microg-vendor"},
-            description = "Vendor prefix for MicroG integration (default: app.revanced)")
-    private String microGVendor = "app.revanced";
+            description = "Vendor prefix for MicroG integration (default: app.morphe)")
+    private String microGVendor = "app.morphe";
 
     @Parameter(
             names = {"--keep-abi", "--strip-other-abis"},

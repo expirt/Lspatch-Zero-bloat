@@ -117,7 +117,7 @@ class NewPatchViewModel(private val token: String) : ViewModel() {
 
     fun setUseMicroG(value: Boolean) = mutate { it.copy(useMicroG = value) }
 
-    fun setMicroGVendor(value: String) = mutate { it.copy(microGVendor = value.ifBlank { "app.revanced" }) }
+    fun setMicroGVendor(value: String) = mutate { it.copy(microGVendor = value.ifBlank { "app.morphe" }) }
 
     fun setStorageRedirectEnabled(value: Boolean) = mutate {
         val updated = it.copy(storageRedirectEnabled = value)

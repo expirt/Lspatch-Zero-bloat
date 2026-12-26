@@ -40,7 +40,7 @@ import de.robv.android.xposed.XposedHelpers;
  * Runtime Google Sign-In & Account hooks for MicroG / GMS replacements (inspired by MicroGLogin).
  *
  * 1. Maps AccountManager.getAuthToken / blockingGetAuthToken requests for "com.google" to the
- *    replacement GmsCore's registered authenticator account type (e.g. "app.revanced").
+ *    replacement GmsCore's registered authenticator account type (e.g. "app.morphe").
  * 2. Restricts CHOOSE_ACCOUNT intents to the replacement's account type and restores "com.google"
  *    in Activity.dispatchActivityResult.
  * 3. Rewrites Google ID credential type strings and converts MicroG's Bundle credential responses

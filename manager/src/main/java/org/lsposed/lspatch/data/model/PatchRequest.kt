@@ -107,7 +107,7 @@ data class PatchRequest(
     val redirectConstructors: Boolean = true,
     val redirectLogging: Boolean = false,
     val useMicroG: Boolean = false,
-    val microGVendor: String = "app.revanced",
+    val microGVendor: String = "app.morphe",
     val keepAbis: List<String> = emptyList(),
     val sslUnpinning: Boolean = false,
     val crashDebugger: Boolean = false,

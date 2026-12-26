@@ -327,6 +327,7 @@ bool PathTranslator::IsExempt(const std::string& path) const {
     // GMS, MicroG & authentication databases
     std::string lower = ToLower(path);
     if (Contains(lower, "com.google.android.gms") ||
+        Contains(lower, "app.morphe.android.gms") ||
         Contains(lower, "app.revanced.android.gms") ||
         Contains(lower, "org.microg") ||
         Contains(lower, "default_google_sign_in") ||

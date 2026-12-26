@@ -374,7 +374,7 @@
     <string name="patch_microg">MicroG integration</string>
     <string name="patch_microg_desc">Rewrites Google Play Services references at build time to use MicroG (ported from Morphe)</string>
     <string name="patch_microg_vendor">MicroG Vendor</string>
-    <string name="patch_microg_vendor_desc">Vendor package prefix (default: app.revanced)</string>
+    <string name="patch_microg_vendor_desc">Vendor package prefix (default: app.morphe)</string>
 
     <!-- Architecture Stripper / APK Slimmer -->
     <string name="patch_abi_strip">APK Slimmer (ABI Stripper)</string>

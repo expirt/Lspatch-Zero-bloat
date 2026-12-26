@@ -858,7 +858,7 @@ private fun ConfigureBody(
                                 onMicroGVendorChange(it.trim())
                             },
                             label = { Text(stringResource(R.string.patch_microg_vendor)) },
-                            placeholder = { Text("app.revanced") },
+                            placeholder = { Text("app.morphe") },
                             trailingIcon = {
                                 TextButton(
                                     onClick = {
@@ -888,7 +888,7 @@ private fun ConfigureBody(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            listOf("app.revanced", "app.morphe", "com.mgoogle", "org.microg").forEach { preset ->
+                            listOf("app.morphe", "app.revanced", "com.mgoogle", "org.microg").forEach { preset ->
                                 SuggestionChip(
                                     onClick = {
                                         vendorText = preset

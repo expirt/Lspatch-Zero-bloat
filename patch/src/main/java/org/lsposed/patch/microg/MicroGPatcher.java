@@ -66,7 +66,7 @@ public final class MicroGPatcher {
      */
     public static void process(ZFile dstZFile, String microGVendor, Logger logger) throws IOException {
         String trimmed = microGVendor != null ? microGVendor.trim() : "";
-        String vendor = !trimmed.isEmpty() ? trimmed : "app.revanced";
+        String vendor = !trimmed.isEmpty() ? trimmed : "app.morphe";
         logger.i("Running MicroG integration patch (vendor: " + vendor + ")...");
 
         List<String> dexEntryNames = new ArrayList<>();

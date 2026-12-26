@@ -36,8 +36,8 @@ data class GmsReplacement(
 object GmsReplacements {
 
     private val KNOWN_REPLACEMENTS = listOf(
-        "app.revanced.android.gms",
         "app.morphe.android.gms",
+        "app.revanced.android.gms",
         "org.microg.gms",
         "com.mgoogle.android.gms",
         "org.microg.android.gms",
@@ -47,6 +47,7 @@ object GmsReplacements {
         "com.google.android.gms.auth.api.signin.service.START",
         "com.google.android.gms.signin.service.START",
         "org.microg.gms.signin.service.START",
+        "app.morphe.android.gms.auth.api.signin.service.START",
         "app.revanced.android.gms.auth.api.signin.service.START",
     )
 

@@ -114,7 +114,7 @@ public class PatchConfig {
                 true,
                 false,
                 false,
-                "app.revanced"
+                "app.morphe"
         );
     }
 
@@ -162,7 +162,7 @@ public class PatchConfig {
                 redirectConstructors,
                 redirectLogging,
                 false,
-                "app.revanced"
+                "app.morphe"
         );
     }
 
@@ -636,7 +636,7 @@ public class PatchConfig {
         this.redirectConstructors = redirectConstructors;
         this.redirectLogging = redirectLogging;
         this.useMicroG = useMicroG;
-        this.microGVendor = (microGVendor != null && !microGVendor.isEmpty()) ? microGVendor : "app.revanced";
+        this.microGVendor = (microGVendor != null && !microGVendor.isEmpty()) ? microGVendor : "app.morphe";
         this.keepAbis = keepAbis;
         this.sslUnpinning = sslUnpinning;
         this.crashDebugger = crashDebugger;

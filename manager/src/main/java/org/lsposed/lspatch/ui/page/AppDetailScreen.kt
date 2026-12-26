@@ -617,7 +617,7 @@ fun AppDetailScreen(navigator: Navigator, packageName: String) {
                     if (config?.useMicroG == true) {
                         InfoRow(
                             stringResource(R.string.patch_microg),
-                            config.microGVendor ?: "app.revanced",
+                            config.microGVendor ?: "app.morphe",
                         )
                     }
                     // Manifest attributes, read from the installed manifest rather than the patch

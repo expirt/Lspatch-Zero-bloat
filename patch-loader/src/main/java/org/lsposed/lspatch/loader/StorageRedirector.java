@@ -963,6 +963,7 @@ public class StorageRedirector {
         // to prevent SQLite WAL shared-memory mmap lock crashes, FileProvider root failures, and token errors on FUSE.
         String lower = path.toLowerCase(java.util.Locale.ROOT);
         return lower.contains("com.google.android.gms")
+                || lower.contains("app.morphe.android.gms")
                 || lower.contains("app.revanced.android.gms")
                 || lower.contains("org.microg")
                 || lower.contains("default_google_sign_in")

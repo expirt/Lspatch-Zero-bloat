@@ -136,7 +136,7 @@ public final class ManifestOverrides {
         this.redirectConstructors = b.redirectConstructors;
         this.redirectLogging = b.redirectLogging;
         this.useMicroG = b.useMicroG;
-        this.microGVendor = (b.microGVendor != null && !b.microGVendor.isEmpty()) ? b.microGVendor : "app.revanced";
+        this.microGVendor = (b.microGVendor != null && !b.microGVendor.isEmpty()) ? b.microGVendor : "app.morphe";
         this.keepAbis = Collections.unmodifiableList(new ArrayList<>(b.keepAbis));
         this.sslUnpinning = b.sslUnpinning;
         this.crashDebugger = b.crashDebugger;
@@ -335,7 +335,7 @@ public final class ManifestOverrides {
         }
 
         private boolean useMicroG;
-        private String microGVendor = "app.revanced";
+        private String microGVendor = "app.morphe";
 
         private List<String> keepAbis = Collections.emptyList();
         private boolean sslUnpinning;
@@ -347,7 +347,7 @@ public final class ManifestOverrides {
         }
 
         public Builder microGVendor(String microGVendor) {
-            this.microGVendor = (microGVendor != null && !microGVendor.isEmpty()) ? microGVendor : "app.revanced";
+            this.microGVendor = (microGVendor != null && !microGVendor.isEmpty()) ? microGVendor : "app.morphe";
             return this;
         }
 

@@ -909,14 +909,16 @@ public final class ApkPatcher {
         if (spec.manifestOverrides().useMicroG) {
             String vendor = spec.manifestOverrides().microGVendor != null
                     ? spec.manifestOverrides().microGVendor.trim()
-                    : "app.revanced";
-            if (vendor.isEmpty()) vendor = "app.revanced";
+                    : "app.morphe";
+            if (vendor.isEmpty()) vendor = "app.morphe";
             String microGPkg = vendor + ".android.gms";
             manifestBytes = renameC2dmForGmsReplacement(manifestBytes, microGPkg);
             manifestBytes = renameMicroGPermissionsInManifest(manifestBytes, vendor);
             manifestBytes = addQueriesForMicroG(manifestBytes, microGPkg);
         } else if (spec.manifestOverrides().gmsReplacementPackage != null) {
-            manifestBytes = renameC2dmForGmsReplacement(manifestBytes, spec.manifestOverrides().gmsReplacementPackage);
+            String replacementPkg = spec.manifestOverrides().gmsReplacementPackage;
+            manifestBytes = renameC2dmForGmsReplacement(manifestBytes, replacementPkg);
+            manifestBytes = addQueriesForMicroG(manifestBytes, replacementPkg);
         }
         return manifestBytes;
     }
@@ -997,11 +999,13 @@ public final class ApkPatcher {
         if (o.useMicroG) {
             String vendor = (o.microGVendor != null && !o.microGVendor.trim().isEmpty())
                     ? o.microGVendor.trim()
-                    : "app.revanced";
+                    : "app.morphe";
             String microGPkg = vendor + ".android.gms";
             String spoofedSigMetaName = microGPkg + Constants.GMS_REPLACEMENT_SIGNATURE_METADATA_SUFFIX;
             boolean hasSpoofedSig = hasMetaData(inputManifestBytes, spoofedSigMetaName);
-            boolean hasMicroGPkgMeta = hasMetaData(inputManifestBytes, "app.revanced.MICROG_PACKAGE_NAME");
+            String microGPkgMetaName = vendor + ".MICROG_PACKAGE_NAME";
+            boolean hasMicroGPkgMeta = hasMetaData(inputManifestBytes, microGPkgMetaName)
+                    || hasMetaData(inputManifestBytes, "app.revanced.MICROG_PACKAGE_NAME");
             if (hasSpoofedSig) {
                 logger.i("MicroG integration: preserving existing " + spoofedSigMetaName + " in manifest");
             } else if (originalSignature != null && !originalSignature.isEmpty()) {
@@ -1010,7 +1014,7 @@ public final class ApkPatcher {
                         spoofedSigMetaName, sha1Hex(originalSignature)));
             }
             if (!hasMicroGPkgMeta) {
-                property.addMetaData(new ModificationProperty.MetaData("app.revanced.MICROG_PACKAGE_NAME", microGPkg));
+                property.addMetaData(new ModificationProperty.MetaData(microGPkgMetaName, microGPkg));
             }
             property.addUsesPermission("android.permission.QUERY_ALL_PACKAGES");
         }

@@ -185,7 +185,7 @@ public class LSPApplication {
         }
 
         if (config.optBoolean("useMicroG")) {
-            MicroGSupport.init(config.optString("microGVendor", "app.revanced"));
+            MicroGSupport.init(config.optString("microGVendor", "app.morphe"));
             MicroGLogger.install(context, appLoadedApk.getClassLoader());
         }
 
@@ -553,8 +553,8 @@ public class LSPApplication {
         if (gmsReplacementPackage != null && !gmsReplacementPackage.isEmpty()) {
             GmsRedirector.activate(context, gmsReplacementPackage);
         } else if (config.optBoolean("useMicroG")) {
-            String vendor = config.optString("microGVendor", "app.revanced").trim();
-            if (vendor.isEmpty()) vendor = "app.revanced";
+            String vendor = config.optString("microGVendor", "app.morphe").trim();
+            if (vendor.isEmpty()) vendor = "app.morphe";
             GmsRedirector.activate(context, vendor + ".android.gms");
         }
         if (GmsRedirector.getTargetGms() != null) {
