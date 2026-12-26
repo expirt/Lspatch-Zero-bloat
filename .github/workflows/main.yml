@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build Release
@@ -14,10 +18,12 @@ jobs:
     permissions:
       contents: write
     env:
+      CCACHE_DIR: '${{ github.workspace }}/.ccache'
       CCACHE_COMPILERCHECK: '%compiler% -dumpmachine; %compiler% -dumpversion'
       CCACHE_NOHASHDIR: 'true'
       CCACHE_HARDLINK: 'true'
       CCACHE_BASEDIR: '${{ github.workspace }}'
+      CCACHE_MAXSIZE: '500M'
 
     steps:
     - name: Checkout
@@ -61,16 +67,44 @@ jobs:
 
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v6
+      with:
+        cache-read-only: false
 
     - name: Setup Android SDK
       uses: android-actions/setup-android@v4
 
+    - name: Cache Android SDK 37 components
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ env.ANDROID_HOME }}/platforms/android-37
+          ${{ env.ANDROID_HOME }}/build-tools/37.0.0
+        key: android-sdk-37-v1
+
+    - name: Cache prebuilt arm64-v8a liblspatch.so
+      id: native_cache
+      uses: actions/cache@v6
+      with:
+        path: patch-loader/src/main/jniLibs/arm64-v8a/liblspatch.so
+        key: liblspatch-arm64-v1-${{ hashFiles('patch-loader/src/main/jni/**', 'core_native_ci.tar.gz') }}
+
+    - name: Cache ccache
+      if: steps.native_cache.outputs.cache-hit != 'true'
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.CCACHE_DIR }}
+        key: ccache-arm64-v1-${{ hashFiles('patch-loader/src/main/jni/**', 'core_native_ci.tar.gz') }}
+        restore-keys: |
+          ccache-arm64-v1-
+
     - name: Setup CMake 3.31
+      if: steps.native_cache.outputs.cache-hit != 'true'
       uses: lukka/get-cmake@latest
       with:
         cmakeVersion: 3.31.6
 
     - name: Setup NDK r29
+      if: steps.native_cache.outputs.cache-hit != 'true'
       uses: nttld/setup-ndk@v1
       id: ndk
       with:
@@ -78,13 +112,17 @@ jobs:
         add-to-path: false
 
     - name: Build arm64-v8a liblspatch.so
+      if: steps.native_cache.outputs.cache-hit != 'true'
       run: |
+        sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ccache
         NDK="${{ steps.ndk.outputs.ndk-path }}"
         mkdir -p build_arm64
         cmake -G Ninja \
           -S patch-loader/src/main/jni \
           -B build_arm64 \
           -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
           -DANDROID_ABI=arm64-v8a \
           -DANDROID_PLATFORM=android-28 \
           -DANDROID_STL=c++_static \
@@ -92,6 +130,7 @@ jobs:
           -DCMAKE_CXX_FLAGS="-DVERSION_CODE=504 -DVERSION_NAME=\\\"1.2\\\" -DVERSION_HASH=\\\"ci\\\"" \
           -DVECTOR_ROOT="$PWD/core"
         cmake --build build_arm64 -j$(nproc)
+        ccache -s
         "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-all build_arm64/liblspatch.so
         mkdir -p patch-loader/src/main/jniLibs/arm64-v8a
         cp build_arm64/liblspatch.so patch-loader/src/main/jniLibs/arm64-v8a/liblspatch.so
@@ -104,9 +143,34 @@ jobs:
       run: |
         {
           echo 'org.gradle.parallel=true'
-          echo 'org.gradle.jvmargs=-Xmx3g'
+          echo 'org.gradle.caching=true'
+          echo 'org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC'
+          echo 'kotlin.incremental=true'
         } >> gradle.properties
-        ./gradlew buildRelease --no-daemon
+        ./gradlew buildRelease --build-cache --no-daemon
+
+    - name: Align all stored .so entries (16KB) and sign release APK
+      run: |
+        APK=$(ls out/release/manager-*-release.apk | head -n 1)
+        echo "Aligning $APK..."
+        python3 .github/scripts/align_so_16k.py "$APK" "${APK}.aligned"
+        mv "${APK}.aligned" "$APK"
+        if [ -f key.p12 ] && [ -n "${{ secrets.KEY_STORE_PASSWORD }}" ]; then
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          echo "Signing with $APKSIGNER..."
+          "$APKSIGNER" sign \
+            --ks key.p12 \
+            --ks-pass "pass:${{ secrets.KEY_STORE_PASSWORD }}" \
+            --ks-key-alias "${{ secrets.ALIAS }}" \
+            --key-pass "pass:${{ secrets.KEY_PASSWORD }}" \
+            --min-sdk-version 28 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
+        fi
+        python3 .github/scripts/align_so_16k.py --verify "$APK"
 
     - name: Upload Release artifact
       uses: actions/upload-artifact@v7
