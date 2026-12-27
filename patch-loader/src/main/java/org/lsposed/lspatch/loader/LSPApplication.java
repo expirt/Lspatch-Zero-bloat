@@ -183,7 +183,14 @@ public class LSPApplication {
         Log.i(TAG, "Load modules");
         try {
             loadModulesAndDeliver(context);
-            SelfTestReporter.setModuleCount(service.getLegacyModulesList().size() + service.getModulesList().size());
+            int modCount = 0;
+            try {
+                if (service.getLegacyModules() != null) modCount += service.getLegacyModules().size();
+            } catch (Throwable ignored) {}
+            try {
+                if (service.getModules() != null) modCount += service.getModules().size();
+            } catch (Throwable ignored) {}
+            SelfTestReporter.setModuleCount(modCount);
         } catch (Throwable t) {
             SelfTestReporter.recordError("modules", t);
             Log.e(TAG, "loadModulesAndDeliver failed", t);
