@@ -478,7 +478,15 @@ fun FeaturesScreen(
                         label = "Container Path (e.g. Containers/{pkg} or /storage/emulated/0/...)",
                         value = current.containerPath.orEmpty(),
                         revision = revision,
-                        onValueChange = { v -> updateConfig { it.containerPath = v.ifBlank { null } } },
+                        onValueChange = { v ->
+                            updateConfig {
+                                val cleaned = v.ifBlank { null }
+                                it.containerPath = cleaned
+                                if (cleaned != null && it.storageRedirectEnabled == null) {
+                                    it.storageRedirectEnabled = true
+                                }
+                            }
+                        },
                     )
                     if (current.hasAnyStorageOverride()) {
                         Spacer(Modifier.height(4.dp))

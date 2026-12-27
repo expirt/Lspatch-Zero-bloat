@@ -566,6 +566,10 @@ public class LSPApplication {
         if (activeFeatures != null && activeFeatures.hasAnyStorageOverride()) {
             if (activeFeatures.storageRedirectEnabled != null) {
                 srEnabled = activeFeatures.storageRedirectEnabled;
+            } else if (FeatureConfig.nonEmpty(activeFeatures.containerPath)) {
+                // Explicitly setting a dynamic containerPath implies enabling redirection
+                // even when the APK's baked-in config.json had storageRedirectEnabled=false.
+                srEnabled = true;
             }
             if (srEnabled) {
                 try {
