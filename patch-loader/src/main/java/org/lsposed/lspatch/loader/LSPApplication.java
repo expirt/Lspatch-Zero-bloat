@@ -386,6 +386,19 @@ public class LSPApplication {
                             }
                             field.set(fc, out);
                         }
+                    } else if (java.util.Map.class.isAssignableFrom(t)) {
+                        JSONObject mapObj = obj.optJSONObject(name);
+                        if (mapObj != null) {
+                            java.util.Map<String, Integer> map = new java.util.HashMap<>();
+                            java.util.Iterator<String> keys = mapObj.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                if (!mapObj.isNull(k)) {
+                                    map.put(k, Integer.valueOf(mapObj.optInt(k)));
+                                }
+                            }
+                            field.set(fc, map);
+                        }
                     }
                 } catch (Throwable ignored) {}
             }
