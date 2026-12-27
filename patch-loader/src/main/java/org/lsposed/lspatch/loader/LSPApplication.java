@@ -164,6 +164,7 @@ public class LSPApplication {
             }
             try {
                 PermissionSpoofer.init(activeFeatures);
+                FirstLaunchPermissionRequester.init(activeFeatures);
                 SelfTestReporter.markStageOk("permSpoof", "Installed");
             } catch (Throwable t) {
                 SelfTestReporter.recordError("permSpoof", t);

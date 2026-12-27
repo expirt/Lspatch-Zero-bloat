@@ -1134,6 +1134,7 @@ private val COMMON_PERMISSIONS =
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.QUERY_ALL_PACKAGES",
+        "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
     )
 
 /** The last dotted segment -- what a permission is called once its namespace is understood. */

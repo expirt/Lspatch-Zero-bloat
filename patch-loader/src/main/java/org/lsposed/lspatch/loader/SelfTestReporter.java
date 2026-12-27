@@ -408,10 +408,21 @@ public final class SelfTestReporter {
 
         // 6. Permission Spoofer
         int permCount = (features != null && features.permissionSpoofModes != null) ? features.permissionSpoofModes.size() : 0;
-        if (permCount == 0) {
+        boolean reqAllOnLaunch = features != null && features.requestAllPermissionsOnLaunch;
+        if (permCount == 0 && !reqAllOnLaunch) {
             addCheck(checks, "Permission Spoofer", "Status", "OFF", "No permission overrides configured", null, "OFF");
         } else {
-            addCheck(checks, "Permission Spoofer", "Overrides", STAGE_ERRORS.containsKey("permSpoof") ? "FAIL" : (sPermSpoofActive ? "PASS" : "FAIL"), STAGE_ERRORS.getOrDefault("permSpoof", permCount + " permission rule(s) active"), permCount + " rules", sPermSpoofActive ? "Active" : "Inactive");
+            if (permCount > 0) {
+                addCheck(checks, "Permission Spoofer", "Overrides", STAGE_ERRORS.containsKey("permSpoof") ? "FAIL" : (sPermSpoofActive ? "PASS" : "FAIL"), STAGE_ERRORS.getOrDefault("permSpoof", permCount + " permission rule(s) active"), permCount + " rules", sPermSpoofActive ? "Active" : "Inactive");
+            }
+            if (reqAllOnLaunch) {
+                boolean ignoringBattery = false;
+                try {
+                    android.os.PowerManager pm = (android.os.PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                    ignoringBattery = pm != null && pm.isIgnoringBatteryOptimizations(pkg);
+                } catch (Throwable ignored) {}
+                addCheck(checks, "Permission Spoofer", "Request All on First Launch", "PASS", "Armed (battery opt ignored=" + ignoringBattery + ")", "Armed", ignoringBattery ? "Battery OK" : "Prompt queued");
+            }
         }
 
         // 7. Font Overrider

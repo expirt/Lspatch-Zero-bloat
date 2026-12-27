@@ -567,7 +567,11 @@ fun FeaturesScreen(
                                     Text("Permission Spoofing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     val activeCount = current.permissionSpoofModes?.count { it.value > 0 } ?: 0
                                     Text(
-                                        text = if (activeCount == 0) "${requestedPerms.size} permissions (Default)" else "$activeCount spoofed",
+                                        text = when {
+                                            current.requestAllPermissionsOnLaunch -> "Preset: Request all permissions + battery opt"
+                                            activeCount == 0 -> "${requestedPerms.size} permissions (Default)"
+                                            else -> "$activeCount spoofed"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -591,12 +595,44 @@ fun FeaturesScreen(
                                                         val map = java.util.HashMap<String, Int>()
                                                         if (m > 0) requestedPerms.forEach { map[it] = m }
                                                         cfg.permissionSpoofModes = map
+                                                        cfg.requestAllPermissionsOnLaunch = false
                                                     }
                                                 },
                                                 modifier = Modifier.weight(1f),
                                             ) { Text(lbl, maxLines = 1) }
                                         }
                                     }
+                                    if (current.requestAllPermissionsOnLaunch) {
+                                        Button(
+                                            onClick = {
+                                                updateConfig { cfg ->
+                                                    cfg.requestAllPermissionsOnLaunch = false
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Request All Permissions (Active)")
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                updateConfig { cfg ->
+                                                    cfg.permissionSpoofModes = java.util.HashMap()
+                                                    cfg.requestAllPermissionsOnLaunch = true
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text("Request All Permissions")
+                                        }
+                                    }
+                                    Text(
+                                        text = "Reads all AndroidManifest permissions, prompts for every ungranted runtime permission on first launch, and requests disabling battery optimizations.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                     for (perm in requestedPerms) {
                                         val mode = current.permissionSpoofModes?.get(perm) ?: 0
                                         val shortName = perm.substringAfterLast('.')

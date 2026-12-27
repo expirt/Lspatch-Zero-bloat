@@ -44,6 +44,9 @@ public final class PermissionSpoofer {
 
         try {
             hookPermissionChecks(modes);
+            if (!cfg.requestAllPermissionsOnLaunch) {
+                hookRequestPermissions(modes);
+            }
             if (hasBlank) {
                 hookBlankProviders(modes);
             }
@@ -95,7 +98,9 @@ public final class PermissionSpoofer {
                 }
             });
         } catch (Throwable ignored) {}
+    }
 
+    private static void hookRequestPermissions(Map<String, Integer> modes) {
         XposedBridge.hookAllMethods(Activity.class, "requestPermissions", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {

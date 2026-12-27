@@ -18,6 +18,7 @@ public class FeatureConfig {
     // --- Anti-Detection ---
     public boolean antiDetectionEnabled;
     public java.util.Map<String, Integer> permissionSpoofModes;
+    public boolean requestAllPermissionsOnLaunch;
     public boolean hideLspatchTraces;
     public boolean hidePackages;
     public boolean hideDevOptions;
@@ -153,6 +154,7 @@ public class FeatureConfig {
         if (permissionSpoofModes != null) {
             c.permissionSpoofModes = new java.util.HashMap<>(permissionSpoofModes);
         }
+        c.requestAllPermissionsOnLaunch = requestAllPermissionsOnLaunch;
         c.hideLspatchTraces = hideLspatchTraces;
         c.hidePackages = hidePackages;
         c.hideDevOptions = hideDevOptions;
@@ -357,7 +359,12 @@ public class FeatureConfig {
     }
 
     public boolean isEmpty() {
-        return !hasAnyAntiDetection() && !hasAnyIdentitySpoof() && !hasAnyStorageOverride() && liveMemoryEditor == null;
+        return !hasAnyAntiDetection()
+                && !hasAnyIdentitySpoof()
+                && !hasAnyStorageOverride()
+                && liveMemoryEditor == null
+                && !requestAllPermissionsOnLaunch
+                && (permissionSpoofModes == null || permissionSpoofModes.isEmpty());
     }
 
     public boolean needsNativeHooks() {
