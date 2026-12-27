@@ -118,6 +118,7 @@ import org.lsposed.lspatch.config.AppFeaturesStore
 import org.lsposed.lspatch.config.Configs
 import org.lsposed.lspatch.data.repository.PatchRequestStore
 import org.lsposed.lspatch.manager.MemEditBridgeRegistry
+import org.lsposed.lspatch.ui.component.SelfTestDialog
 import org.lsposed.lspatch.share.FeatureConfig
 import org.lsposed.lspatch.ui.component.DetailTopBar
 import org.lsposed.lspatch.ui.util.LocalSnackbarHost
@@ -151,6 +152,7 @@ fun FeaturesScreen(
     var revision by remember { mutableIntStateOf(0) }
     var resolvedLabel by remember { mutableStateOf(label.ifBlank { "Features" }) }
     var resolvedPkg by remember { mutableStateOf(packageName.orEmpty()) }
+    var showSelfTestDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(token, packageName) {
         if (token != null) {
@@ -260,6 +262,29 @@ fun FeaturesScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (token == null && resolvedPkg.isNotBlank()) {
+                OutlinedButton(
+                    onClick = {
+                        // Persist latest edits before launching the app so the live probe tests current settings.
+                        AppFeaturesStore.putJson(resolvedPkg, AppFeaturesStore.toJson(config))
+                        showSelfTestDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Verify All Functions (Live In-App Test)")
+                }
+            }
+
+            if (showSelfTestDialog && resolvedPkg.isNotBlank()) {
+                SelfTestDialog(
+                    packageName = resolvedPkg,
+                    appLabel = resolvedLabel,
+                    onDismiss = { showSelfTestDialog = false },
+                )
+            }
+
             // --- Anti-Detection ---
             CollapsibleFeatureSection(title = "Anti-Detection", icon = Icons.Rounded.Shield) {
                 ToggleRow(

@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import androidx.core.os.BundleCompat
 import org.lsposed.lspatch.config.AppFeaturesStore
+import org.lsposed.lspatch.config.AppSelfTestStore
 import org.lsposed.lspatch.share.memedit.MemEditTargetInfo
 import java.io.File
 
@@ -67,6 +68,15 @@ class ManagerConfigProvider : ContentProvider() {
                 return Bundle().apply {
                     putBinder("registry", MemEditBridgeRegistry.asBinder())
                 }
+            }
+        } else if (method == "reportSelfTest") {
+            val uid = Binder.getCallingUid()
+            val pkgs = ctx.packageManager.getPackagesForUid(uid)
+            val targetPkg = if (arg != null && pkgs?.contains(arg) == true) arg else pkgs?.firstOrNull()
+            val reportJson = extras?.getString("reportJson")
+            if (targetPkg != null && !reportJson.isNullOrBlank()) {
+                AppSelfTestStore.putJson(targetPkg, reportJson)
+                return Bundle().apply { putBoolean("ok", true) }
             }
         }
         return Bundle()

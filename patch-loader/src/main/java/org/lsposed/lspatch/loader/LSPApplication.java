@@ -148,21 +148,57 @@ public class LSPApplication {
         // Install Identity Spoofer and Anti-Detection early (framework hooks) so even AppComponentFactory <clinit>
         // sees the spoofed identity and clean environment.
         if (activeFeatures != null) {
-            IdentitySpoofer.installPreApp(context, activeFeatures);
-            AntiDetection.install(context, activeFeatures, context.getPackageName());
-            PermissionSpoofer.init(activeFeatures);
-            FontOverrider.install(context, activeFeatures, managerPackage);
+            try {
+                IdentitySpoofer.installPreApp(context, activeFeatures);
+                SelfTestReporter.markStageOk("identityPreApp", "Installed");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("identityPreApp", t);
+                Log.e(TAG, "IdentitySpoofer.installPreApp failed", t);
+            }
+            try {
+                AntiDetection.install(context, activeFeatures, context.getPackageName());
+                SelfTestReporter.markStageOk("antiDetect", "Installed");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("antiDetect", t);
+                Log.e(TAG, "AntiDetection.install failed", t);
+            }
+            try {
+                PermissionSpoofer.init(activeFeatures);
+                SelfTestReporter.markStageOk("permSpoof", "Installed");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("permSpoof", t);
+                Log.e(TAG, "PermissionSpoofer.init failed", t);
+            }
+            try {
+                FontOverrider.install(context, activeFeatures, managerPackage);
+                SelfTestReporter.markStageOk("fontOverride", "Installed");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("fontOverride", t);
+                Log.e(TAG, "FontOverrider.install failed", t);
+            }
         }
 
         // WARN: Since it uses `XResource`, the following class should not be initialized
         // before forkPostCommon is invoke. Otherwise, you will get failure of XResources
         Log.i(TAG, "Load modules");
-        loadModulesAndDeliver(context);
+        try {
+            loadModulesAndDeliver(context);
+            SelfTestReporter.setModuleCount(service.getLegacyModulesList().size() + service.getModulesList().size());
+        } catch (Throwable t) {
+            SelfTestReporter.recordError("modules", t);
+            Log.e(TAG, "loadModulesAndDeliver failed", t);
+        }
         Log.i(TAG, "Modules initialized");
 
         // Install signature bypass before the class loader -- and thus the app factory's <clinit> -- is
         // realized, so a signature/APK read performed from that initializer already sees the spoof.
-        SigBypass.doSigBypass(context, config.optInt("sigBypassLevel"));
+        try {
+            SigBypass.doSigBypass(context, config.optInt("sigBypassLevel"));
+            SelfTestReporter.markStageOk("sigBypass", "Level " + config.optInt("sigBypassLevel"));
+        } catch (Throwable t) {
+            SelfTestReporter.recordError("sigBypass", t);
+            Log.e(TAG, "SigBypass.doSigBypass failed", t);
+        }
 
         // Realize the target's class loader now that hooks, modules and signature bypass are all armed.
         // getClassLoader() -> createOrUpdateClassLoaderLocked -> createAppFactory triggers
@@ -181,16 +217,34 @@ public class LSPApplication {
         }
 
         if (activeFeatures != null) {
-            IdentitySpoofer.installAppHooks(appLoadedApk.getClassLoader(), activeFeatures);
+            try {
+                IdentitySpoofer.installAppHooks(appLoadedApk.getClassLoader(), activeFeatures);
+                SelfTestReporter.markStageOk("identityAppHooks", "Installed");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("identityAppHooks", t);
+                Log.e(TAG, "IdentitySpoofer.installAppHooks failed", t);
+            }
         }
 
         if (config.optBoolean("useMicroG")) {
-            MicroGSupport.init(config.optString("microGVendor", "app.morphe"));
-            MicroGLogger.install(context, appLoadedApk.getClassLoader());
+            try {
+                MicroGSupport.init(config.optString("microGVendor", "app.morphe"));
+                MicroGLogger.install(context, appLoadedApk.getClassLoader());
+                SelfTestReporter.markStageOk("microG", "Installed");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("microG", t);
+                Log.e(TAG, "MicroGSupport failed", t);
+            }
         }
 
         if (config.optBoolean("sslUnpinning")) {
-            SSLUnpinning.install(context, appLoadedApk.getClassLoader());
+            try {
+                SSLUnpinning.install(context, appLoadedApk.getClassLoader());
+                SelfTestReporter.markStageOk("sslUnpin", "Installed");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("sslUnpin", t);
+                Log.e(TAG, "SSLUnpinning failed", t);
+            }
         }
 
         boolean lmeEnabled = config.optBoolean("liveMemoryEditor", false);
@@ -198,13 +252,20 @@ public class LSPApplication {
             lmeEnabled = activeFeatures.liveMemoryEditor;
         }
         if (lmeEnabled) {
-            LiveMemoryEditor.install(context, service);
+            try {
+                LiveMemoryEditor.install(context, service);
+                SelfTestReporter.markStageOk("liveMemoryEditor", "Installed");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("liveMemoryEditor", t);
+                Log.e(TAG, "LiveMemoryEditor failed", t);
+            }
         }
 
         // LSPatchDocumentsProvider and DummyAccessibilityService reside in meta-loader (base APK companion dex),
         // so they are already directly resolvable by appClassLoader without any ClassLoader bridging.
 
         Log.i(TAG, "LSPatch bootstrap completed");
+        SelfTestReporter.scheduleReport(context, config, activeFeatures, managerPackage);
     }
 
     private static FeatureConfig resolveFeatures(Context context, String managerPackage) {
@@ -244,6 +305,7 @@ public class LSPApplication {
                         FeatureConfig fc = parseFeatureConfig(json);
                         if (fc != null) {
                             Log.i(TAG, "Loaded dynamic features from manager (" + pkg + ")");
+                            SelfTestReporter.setFeaturesSource("manager:" + pkg);
                             return fc;
                         }
                     }
@@ -255,6 +317,7 @@ public class LSPApplication {
                     FeatureConfig fc = parseFeatureConfig(cached);
                     if (fc != null) {
                         Log.i(TAG, "Loaded dynamic features from local cache");
+                        SelfTestReporter.setFeaturesSource("cache");
                         return fc;
                     }
                 } catch (Throwable ignored) {}
@@ -264,7 +327,9 @@ public class LSPApplication {
         JSONObject embedded = config.optJSONObject("features");
         if (embedded != null) {
             try {
-                return parseFeatureConfig(embedded.toString());
+                FeatureConfig fc = parseFeatureConfig(embedded.toString());
+                if (fc != null) SelfTestReporter.setFeaturesSource("embedded");
+                return fc;
             } catch (Throwable t) {
                 Log.w(TAG, "Failed to parse embedded features config", t);
             }
@@ -597,7 +662,13 @@ public class LSPApplication {
             }
         }
         if (srEnabled) {
-            StorageRedirector.activate(context, effectiveSrConfig);
+            try {
+                StorageRedirector.activate(context, effectiveSrConfig);
+                SelfTestReporter.markStageOk("storageRedirect", "Activated");
+            } catch (Throwable t) {
+                SelfTestReporter.recordError("storageRedirect", t);
+                Log.e(TAG, "StorageRedirector.activate failed", t);
+            }
         }
         if (activeFeatures != null) {
             StorageRedirector.applyNativeFeatures(context, effectiveSrConfig, activeFeatures);
