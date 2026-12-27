@@ -413,6 +413,13 @@ public class StorageRedirector {
             sRedirectConstructors = config.optBoolean("redirectConstructors", true);
             sLoggingEnabled = config.optBoolean("redirectLogging", false);
 
+            // Reconcile stale extraction/version markers inside the external container when
+            // exempt internal runtime directories (e.g. files/lib, files/sdk, app_lib) were wiped
+            // by a reinstall or missing from a restored container backup. Runs before native hooks.
+            if (sRedirectInternal) {
+                reconcileExemptRuntimeMarkers(context);
+            }
+
             sStorageSpoofing = config.optBoolean("storageSpoofing", config.optBoolean("storageRedirectEnabled", true));
             if (sStorageSpoofing) {
                 if (loadNativeStorageLibrary(context, config)) {
@@ -1256,6 +1263,233 @@ public class StorageRedirector {
                 sEnsuredParents.add(parentPath);
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static final String RUNTIME_STATE_FILE = ".lspatch_runtime_state.json";
+    private static final String[] MONITORED_EXEMPT_DIRS = new String[] {
+        "files/lib",
+        "files/libs",
+        "files/sdk",
+        "files/plugin",
+        "files/plugins",
+        "app_lib",
+        "app_dex",
+        "app_p_dex",
+        "app_plugin",
+        "app_plugins"
+    };
+    private static final Set<String> SAFE_UNPACK_MARKERS;
+    static {
+        Set<String> s = new HashSet<>();
+        s.add("private.version");
+        s.add("p4a_version");
+        s.add("runtime.version");
+        s.add("extracted.version");
+        s.add(".extracted");
+        s.add("unpack.done");
+        s.add(".unpack_done");
+        s.add("asset_version");
+        s.add("assets.version");
+        s.add("lib.version");
+        s.add("libs.version");
+        s.add("libs.extracted");
+        s.add("version.stamp");
+        s.add("extract.stamp");
+        s.add("runtime.stamp");
+        SAFE_UNPACK_MARKERS = Collections.unmodifiableSet(s);
+    }
+
+    private static boolean isNonEmptyDir(File dir) {
+        if (dir == null || !dir.isDirectory()) return false;
+        String[] entries = dir.list();
+        return entries != null && entries.length > 0;
+    }
+
+    private static int clearSafeMarkersInDir(File dir, List<String> removedOut) {
+        if (dir == null || !dir.isDirectory()) return 0;
+        File[] children = dir.listFiles();
+        if (children == null) return 0;
+        int removed = 0;
+        for (File child : children) {
+            if (!child.isFile()) continue;
+            String lower = child.getName().toLowerCase(java.util.Locale.ROOT);
+            if (SAFE_UNPACK_MARKERS.contains(lower)) {
+                if (child.delete()) {
+                    removed++;
+                    removedOut.add(child.getAbsolutePath());
+                }
+            }
+        }
+        return removed;
+    }
+
+    /**
+     * Detects split-runtime states where internal exempt directories (kept in real /data/data/<pkg>
+     * because /storage/emulated/0 is noexec) are missing or empty while the external container
+     * still holds unpack/version stamp files from a previous install or backup.
+     *
+     * Never deletes user saves, databases, shared_prefs, or arbitrary files.
+     */
+    private static void reconcileExemptRuntimeMarkers(Context context) {
+        if (sMappedInternalPrefix == null || sMappedInternalPrefix.isEmpty()
+                || sRealInternalDataDir == null || sRealInternalDataDir.isEmpty()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            return;
+        }
+
+        Boolean prev = sInHook.get();
+        sInHook.set(Boolean.TRUE);
+        try {
+            File containerInternal = new File(sMappedInternalPrefix);
+            if (!containerInternal.isDirectory()) {
+                return;
+            }
+            File realInternal = new File(sRealInternalDataDir);
+            File containerFiles = new File(containerInternal, "files");
+            File realFiles = new File(realInternal, "files");
+
+            long currentInstallTime = 0L;
+            try {
+                currentInstallTime = context.getPackageManager()
+                        .getPackageInfo(sPackageName, 0)
+                        .firstInstallTime;
+            } catch (Throwable ignored) {
+            }
+
+            // Read previous runtime state (if any)
+            File stateFile = new File(containerInternal, RUNTIME_STATE_FILE);
+            long recordedInstallTime = 0L;
+            Set<String> recordedExemptDirs = new HashSet<>();
+            if (stateFile.isFile()) {
+                try (FileInputStream fis = new FileInputStream(stateFile)) {
+                    byte[] data = new byte[(int) Math.min(stateFile.length(), 16384)];
+                    int read = fis.read(data);
+                    if (read > 0) {
+                        JSONObject obj = new JSONObject(new String(data, 0, read, StandardCharsets.UTF_8));
+                        recordedInstallTime = obj.optLong("firstInstallTime", 0L);
+                        JSONArray arr = obj.optJSONArray("exemptDirs");
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length(); i++) {
+                                String d = arr.optString(i, "");
+                                if (!d.isEmpty()) recordedExemptDirs.add(d);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+
+            List<String> removedMarkers = new ArrayList<>();
+
+            // 1. Unconditional Ren'Py / Python-for-Android / Kivy check (catches both fresh
+            //    reinstalls and restored backups missing files/lib, even on first run with LSPatch).
+            checkAndClearPrivateVersion(containerFiles, realFiles, removedMarkers);
+            File containerP4a = new File(containerInternal, "app_p4a");
+            if (containerP4a.isDirectory()) {
+                checkAndClearPrivateVersion(containerP4a, new File(realInternal, "app_p4a"), removedMarkers);
+            }
+            if (containerFiles.isDirectory()) {
+                File[] subDirs = containerFiles.listFiles();
+                if (subDirs != null) {
+                    for (File sub : subDirs) {
+                        if (sub.isDirectory() && !"lib".equals(sub.getName()) && !"cache".equals(sub.getName())) {
+                            checkAndClearPrivateVersion(sub, new File(realFiles, sub.getName()), removedMarkers);
+                        }
+                    }
+                }
+            }
+
+            // 2. Determine currently populated exempt runtime dirs in real internal storage.
+            Set<String> currentExemptDirs = new HashSet<>();
+            for (String rel : MONITORED_EXEMPT_DIRS) {
+                if (isNonEmptyDir(new File(realInternal, rel))) {
+                    currentExemptDirs.add(rel);
+                }
+            }
+
+            // 3. Generic fresh-install check: if firstInstallTime changed and at least one
+            //    previously populated exempt runtime dir vanished, clear safe unpack stamp files
+            //    inside the container so the app cleanly re-extracts its internal runtime.
+            boolean freshInstall = recordedInstallTime > 0L
+                    && currentInstallTime > 0L
+                    && currentInstallTime != recordedInstallTime;
+            if (freshInstall && !recordedExemptDirs.isEmpty()) {
+                List<String> missingDirs = new ArrayList<>();
+                for (String rel : recordedExemptDirs) {
+                    if (!currentExemptDirs.contains(rel)) {
+                        missingDirs.add(rel);
+                    }
+                }
+                if (!missingDirs.isEmpty()) {
+                    clearSafeMarkersInDir(containerInternal, removedMarkers);
+                    clearSafeMarkersInDir(containerFiles, removedMarkers);
+                    if (containerFiles.isDirectory()) {
+                        File[] subDirs = containerFiles.listFiles();
+                        if (subDirs != null) {
+                            for (File sub : subDirs) {
+                                if (sub.isDirectory()
+                                        && !"shared_prefs".equals(sub.getName())
+                                        && !"databases".equals(sub.getName())
+                                        && !"saves".equals(sub.getName())) {
+                                    clearSafeMarkersInDir(sub, removedMarkers);
+                                }
+                            }
+                        }
+                    }
+                    Log.i(
+                            TAG,
+                            "Fresh install detected for " + sPackageName + " (missing exempt runtime dir(s): "
+                                    + missingDirs + "); cleared " + removedMarkers.size() + " stale marker(s)");
+                }
+            }
+
+            if (!removedMarkers.isEmpty()) {
+                Log.i(TAG, "Cleared stale container unpack marker(s) for " + sPackageName + ": " + removedMarkers);
+            }
+
+            // Persist current state (keep union of recorded dirs if same install, replace on fresh install).
+            Set<String> dirsToSave = new HashSet<>(currentExemptDirs);
+            if (!freshInstall) {
+                dirsToSave.addAll(recordedExemptDirs);
+            }
+            JSONObject nextState = new JSONObject();
+            nextState.put("firstInstallTime", currentInstallTime > 0L ? currentInstallTime : recordedInstallTime);
+            JSONArray dirsArr = new JSONArray();
+            List<String> sortedDirs = new ArrayList<>(dirsToSave);
+            Collections.sort(sortedDirs);
+            for (String d : sortedDirs) {
+                dirsArr.put(d);
+            }
+            nextState.put("exemptDirs", dirsArr);
+            try (FileOutputStream fos = new FileOutputStream(stateFile)) {
+                fos.write(nextState.toString().getBytes(StandardCharsets.UTF_8));
+                fos.flush();
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "reconcileExemptRuntimeMarkers failed for " + sPackageName + ": " + t.getMessage());
+        } finally {
+            sInHook.set(prev);
+        }
+    }
+
+    private static void checkAndClearPrivateVersion(File containerDir, File realDir, List<String> removedOut) {
+        if (containerDir == null || !containerDir.isDirectory()) return;
+        File marker = new File(containerDir, "private.version");
+        if (!marker.isFile()) return;
+        boolean looksLikePythonRuntime = new File(containerDir, "main.py").exists()
+                || new File(containerDir, "renpy").isDirectory()
+                || new File(containerDir, "main.pyc").exists()
+                || new File(containerDir, "sitecustomize.py").exists();
+        if (!looksLikePythonRuntime) return;
+        File realLib = new File(realDir, "lib");
+        if (!isNonEmptyDir(realLib)) {
+            if (marker.delete()) {
+                removedOut.add(marker.getAbsolutePath());
+            }
         }
     }
 
