@@ -417,7 +417,11 @@ public class StorageRedirector {
             // exempt internal runtime directories (e.g. files/lib, files/sdk, app_lib) were wiped
             // by a reinstall or missing from a restored container backup. Runs before native hooks.
             if (sRedirectInternal) {
-                reconcileExemptRuntimeMarkers(context);
+                try {
+                    reconcileExemptRuntimeMarkers(context);
+                } catch (Throwable t) {
+                    Log.w(TAG, "reconcileExemptRuntimeMarkers skipped: " + t.getMessage());
+                }
             }
 
             sStorageSpoofing = config.optBoolean("storageSpoofing", config.optBoolean("storageRedirectEnabled", true));
@@ -1336,8 +1340,13 @@ public class StorageRedirector {
                 || sRealInternalDataDir == null || sRealInternalDataDir.isEmpty()) {
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                return;
+            }
+        } catch (Throwable ignored) {
+            // Early createAppFactory startup may throw NPE inside Environment.isExternalStorageManager();
+            // fall through and let filesystem checks safely bail out if access is denied.
         }
 
         Boolean prev = sInHook.get();
