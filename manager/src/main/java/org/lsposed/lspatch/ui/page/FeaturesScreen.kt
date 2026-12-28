@@ -152,20 +152,51 @@ fun FeaturesScreen(
     var revision by remember { mutableIntStateOf(0) }
     var resolvedLabel by remember { mutableStateOf(label.ifBlank { "Features" }) }
     var resolvedPkg by remember { mutableStateOf(packageName.orEmpty()) }
+    var requestedPerms by remember { mutableStateOf<List<String>>(emptyList()) }
     var showSelfTestDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(token, packageName) {
+        val perms = LinkedHashSet<String>()
+        val pm = context.packageManager
+        val flags = android.content.pm.PackageManager.GET_PERMISSIONS
         if (token != null) {
             val req = PatchRequestStore.get(token)
             if (req != null) {
                 resolvedLabel = req.label
                 resolvedPkg = req.newPackageName ?: req.packageName
                 config = AppFeaturesStore.fromJson(req.featuresJson)
+                req.addedPermissions.forEach { p -> if (p.isNotBlank()) perms.add(p) }
+                // Load permissions from the target APKs (works for uninstalled APKs from storage & re-patches)
+                for (apkPath in req.target.apkPaths) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageArchiveInfo(apkPath, flags)
+                            ?.requestedPermissions
+                            ?.filterNotNull()
+                            ?.forEach { if (it.isNotBlank()) perms.add(it) }
+                    }
+                }
+                // Also try installed package as fallback (covers split/base installed apps)
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(req.target.packageName, flags)
+                        ?.requestedPermissions
+                        ?.filterNotNull()
+                        ?.forEach { if (it.isNotBlank()) perms.add(it) }
+                }
             }
         } else if (packageName != null) {
             resolvedPkg = packageName
             config = AppFeaturesStore.fromJson(AppFeaturesStore.getJson(packageName))
+            runCatching {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, flags)
+                    ?.requestedPermissions
+                    ?.filterNotNull()
+                    ?.forEach { if (it.isNotBlank()) perms.add(it) }
+            }
         }
+        requestedPerms = perms.sorted()
         revision++
         loading = false
     }
@@ -537,18 +568,6 @@ fun FeaturesScreen(
                 }
 
                 // --- Section 1.5: Permission Spoofing ---
-                val requestedPerms: List<String> = remember(packageName) {
-                    if (packageName.isNullOrBlank()) {
-                        emptyList()
-                    } else {
-                        runCatching {
-                            context.packageManager.getPackageInfo(
-                                packageName,
-                                android.content.pm.PackageManager.GET_PERMISSIONS,
-                            )?.requestedPermissions?.filterNotNull()?.distinct()?.sorted().orEmpty()
-                        }.getOrDefault(emptyList())
-                    }
-                }
                 var permExpanded by remember { mutableStateOf(false) }
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -584,6 +603,37 @@ fun FeaturesScreen(
                         }
                         AnimatedVisibility(visible = permExpanded) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (current.requestAllPermissionsOnLaunch) {
+                                    Button(
+                                        onClick = {
+                                            updateConfig { cfg ->
+                                                cfg.requestAllPermissionsOnLaunch = false
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Request All Permissions (Active)")
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = {
+                                            updateConfig { cfg ->
+                                                cfg.permissionSpoofModes = java.util.HashMap()
+                                                cfg.requestAllPermissionsOnLaunch = true
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Request All Permissions")
+                                    }
+                                }
+                                Text(
+                                    text = "Reads all AndroidManifest permissions, prompts for every ungranted runtime permission on first launch, and requests disabling battery optimizations.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 if (requestedPerms.isEmpty()) {
                                     Text("No requested permissions found.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 } else {
@@ -602,37 +652,6 @@ fun FeaturesScreen(
                                             ) { Text(lbl, maxLines = 1) }
                                         }
                                     }
-                                    if (current.requestAllPermissionsOnLaunch) {
-                                        Button(
-                                            onClick = {
-                                                updateConfig { cfg ->
-                                                    cfg.requestAllPermissionsOnLaunch = false
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Request All Permissions (Active)")
-                                        }
-                                    } else {
-                                        OutlinedButton(
-                                            onClick = {
-                                                updateConfig { cfg ->
-                                                    cfg.permissionSpoofModes = java.util.HashMap()
-                                                    cfg.requestAllPermissionsOnLaunch = true
-                                                }
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text("Request All Permissions")
-                                        }
-                                    }
-                                    Text(
-                                        text = "Reads all AndroidManifest permissions, prompts for every ungranted runtime permission on first launch, and requests disabling battery optimizations.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
                                     for (perm in requestedPerms) {
                                         val mode = current.permissionSpoofModes?.get(perm) ?: 0
                                         val shortName = perm.substringAfterLast('.')
