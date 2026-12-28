@@ -1,14 +1,19 @@
 package org.lsposed.lspatch.loader;
 
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.Settings;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -17,15 +22,15 @@ import android.widget.TextView;
 
 /**
  * Material-styled setup activity shown during first-launch embedded-data extraction
- * with a live horizontal progress bar and percentage, followed by the slim-APK install prompt.
+ * and verification, then automatically restarts the app into a fresh process.
  */
 public class SelfSlimActivity extends Activity {
 
     public interface Callback {
         void onProgress(int percent, String status);
         void onStatus(String status);
-        void onExtractionComplete(Runnable onOk);
-        void onPromptRetryInstall(Runnable onInstall, Runnable onSkip);
+        void onVerificationComplete();
+        void onExtractionFailed(Runnable onRetry);
         void onFinished();
     }
 
@@ -36,11 +41,10 @@ public class SelfSlimActivity extends Activity {
     public static volatile Runner sRunner;
     public static volatile String sTargetLauncherClass;
 
-    private static final int REQ_UNKNOWN_SOURCES = 4991;
     private ProgressBar progressBar;
     private TextView percentText;
     private TextView statusText;
-    private Runnable pendingInstallAction;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -121,79 +125,96 @@ public class SelfSlimActivity extends Activity {
             }
 
             @Override
-            public void onExtractionComplete(final Runnable onOk) {
+            public void onVerificationComplete() {
                 runOnUiThread(() -> {
                     progressBar.setProgress(100);
                     percentText.setText("100%");
-                    statusText.setText("Extraction succeeded");
-                    new android.app.AlertDialog.Builder(SelfSlimActivity.this)
-                            .setTitle("Setup")
-                            .setMessage("Extraction succeeded")
-                            .setCancelable(false)
-                            .setPositiveButton("OK", (d1, w) -> {
-                                if (onOk != null) onOk.run();
-                            })
-                            .show();
+                    statusText.setText("Data verified! Restarting…");
+                    mainHandler.postDelayed(SelfSlimActivity.this::restartApp, 600L);
                 });
             }
 
             @Override
-            public void onPromptRetryInstall(final Runnable onInstall, final Runnable onSkip) {
+            public void onExtractionFailed(final Runnable onRetry) {
                 runOnUiThread(() -> {
+                    statusText.setText("Setup interrupted — verification failed");
                     new android.app.AlertDialog.Builder(SelfSlimActivity.this)
-                            .setTitle("Slim APK")
-                            .setMessage("Do you still want to install the slim APK or skip?")
+                            .setTitle("Setup interrupted")
+                            .setMessage("Extracting or verifying embedded app data was interrupted. It will retry automatically on next launch, or you can retry now.")
                             .setCancelable(false)
-                            .setPositiveButton("Install", (d1, w) -> {
-                                if (onInstall != null) onInstall.run();
+                            .setPositiveButton("Retry", (d1, w) -> {
+                                progressBar.setProgress(0);
+                                percentText.setText("0%");
+                                statusText.setText("Retrying extraction…");
+                                if (onRetry != null) onRetry.run();
                             })
-                            .setNegativeButton("Skip", (d1, w) -> {
-                                if (onSkip != null) onSkip.run();
-                            })
+                            .setNegativeButton("Close", (d1, w) -> finish())
                             .show();
                 });
             }
 
             @Override
             public void onFinished() {
-                runOnUiThread(() -> launchRealApp());
+                runOnUiThread(SelfSlimActivity.this::launchRealApp);
             }
         });
     }
 
-    public void requestInstallPermissionAndRun(Runnable action) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
-            pendingInstallAction = action;
-            Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getPackageName()));
-            startActivityForResult(intent, REQ_UNKNOWN_SOURCES);
-        } else {
-            action.run();
-        }
+    @Override
+    public void onBackPressed() {
+        // Prevent interrupting active data extraction/verification with the Back button.
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_UNKNOWN_SOURCES) {
-            Runnable action = pendingInstallAction;
-            pendingInstallAction = null;
-            if (action != null) {
-                action.run();
-            } else {
-                launchRealApp();
-            }
+    private Intent buildTargetIntent() {
+        Intent intent = null;
+        if (sTargetLauncherClass != null) {
+            intent = new Intent();
+            intent.setClassName(this, sTargetLauncherClass);
+        } else {
+            intent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        }
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        }
+        return intent;
+    }
+
+    public void restartApp() {
+        Intent intent = buildTargetIntent();
+        boolean scheduled = false;
+        if (intent != null) {
+            try {
+                int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                        ? PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE
+                        : PendingIntent.FLAG_ONE_SHOT;
+                PendingIntent pi = PendingIntent.getActivity(this, 0x51A8, intent, flags);
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null) {
+                    am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 450L, pi);
+                    scheduled = true;
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        if (!scheduled && intent != null) {
+            try {
+                startActivity(intent);
+            } catch (Throwable ignored) {}
+        }
+
+        finish();
+        if (scheduled) {
+            mainHandler.postDelayed(() -> {
+                Process.killProcess(Process.myPid());
+                System.exit(0);
+            }, 120L);
         }
     }
 
     public void launchRealApp() {
         try {
-            if (sTargetLauncherClass != null) {
-                Intent intent = new Intent();
-                intent.setClassName(this, sTargetLauncherClass);
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                startActivity(intent);
-            }
+            Intent intent = buildTargetIntent();
+            if (intent != null) startActivity(intent);
         } catch (Throwable ignored) {}
         finish();
     }

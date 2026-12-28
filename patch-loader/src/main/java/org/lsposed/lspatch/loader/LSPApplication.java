@@ -100,9 +100,8 @@ public class LSPApplication {
             return;
         }
 
-        // Unpack embedded backup archive (if present in Integrated APK) before any DB/prefs are opened
-        BackupRestorer.restoreEmbeddedBackupIfNeeded(context, config);
-        SelfSlimmer.initIfNeeded(context);
+        // Unpack & verify embedded backup archive (if present in Integrated APK) with UI, then auto-restart
+        SelfSlimmer.initIfNeeded(context, config);
 
         if (config.optBoolean("crashDebugger")) {
             CrashDebugger.install(context);
