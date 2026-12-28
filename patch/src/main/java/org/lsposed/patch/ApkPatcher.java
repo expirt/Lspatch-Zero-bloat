@@ -278,26 +278,6 @@ public final class ApkPatcher {
     private void registerSigner(ZFile dstZFile, int index, int total) throws IOException {
         logger.stage(Logger.Stage.SIGNING, index, total);
         registerSigner(dstZFile, spec.keystore(), logger, getClass().getClassLoader());
-        String embeddedBackupPath = spec.manifestOverrides().embeddedBackupPath;
-        if (embeddedBackupPath != null && !embeddedBackupPath.isEmpty()) {
-            try {
-                KeyStore keyStore = spec.keystore().load(getClass().getClassLoader());
-                KeyStore.PrivateKeyEntry entry = (KeyStore.PrivateKeyEntry) keyStore.getEntry(
-                        spec.keystore().alias(),
-                        new KeyStore.PasswordProtection(
-                                spec.keystore().aliasPassword().toCharArray()));
-                if (entry != null) {
-                    byte[] keyBytes = entry.getPrivateKey().getEncoded();
-                    byte[] certBytes = entry.getCertificateChain()[0].getEncoded();
-                    if (keyBytes != null && certBytes != null) {
-                        dstZFile.add("assets/lspatch/slim_key.pk8", new ByteArrayInputStream(keyBytes), false);
-                        dstZFile.add("assets/lspatch/slim_cert.der", new ByteArrayInputStream(certBytes), false);
-                    }
-                }
-            } catch (Exception e) {
-                throw new PatchException("Failed to embed signing key for slimming", e);
-            }
-        }
     }
 
     private static void registerSigner(ZFile dstZFile, KeystoreSpec keystore, Logger logger, ClassLoader cl)

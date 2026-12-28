@@ -35,7 +35,10 @@ public final class FirstLaunchPermissionRequester {
 
     private static final AtomicBoolean sHooked = new AtomicBoolean(false);
     private static final AtomicBoolean sPromptInFlight = new AtomicBoolean(false);
-    private static final AtomicBoolean sBatteryPromptedThisSession = new AtomicBoolean(false);
+    private static volatile long sLastPromptAtMs = 0L;
+    private static volatile long sLastBatteryPromptAtMs = 0L;
+    private static final long PROMPT_STALE_MS = 4000L;
+    private static final long BATTERY_REPROMPT_MS = 4000L;
     private static AlertDialog sActiveDialog;
 
     private FirstLaunchPermissionRequester() {}
@@ -140,7 +143,12 @@ public final class FirstLaunchPermissionRequester {
             String pkg = activity.getPackageName();
 
             if (!ungranted.isEmpty()) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (sPromptInFlight.get() && (now - sLastPromptAtMs) > PROMPT_STALE_MS) {
+                    sPromptInFlight.set(false);
+                }
                 if (sPromptInFlight.compareAndSet(false, true)) {
+                    sLastPromptAtMs = now;
                     Log.i(TAG, "Persistently requesting " + ungranted.size() + " missing permission(s) for " + pkg);
                     try {
                         activity.requestPermissions(ungranted.toArray(new String[0]), REQUEST_CODE);
@@ -155,7 +163,9 @@ public final class FirstLaunchPermissionRequester {
             // All dangerous permissions are granted — enforce battery optimization exemption
             sPromptInFlight.set(false);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isIgnoringBatteryOptimizations(activity, pkg)) {
-                if (sBatteryPromptedThisSession.compareAndSet(false, true)) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if ((now - sLastBatteryPromptAtMs) > BATTERY_REPROMPT_MS) {
+                    sLastBatteryPromptAtMs = now;
                     requestIgnoreBatteryOptimization(activity, pkg, declaresBattery[0]);
                 }
             } else {
@@ -205,6 +215,7 @@ public final class FirstLaunchPermissionRequester {
                         sActiveDialog = null;
                         if (requestDirectly) {
                             if (sPromptInFlight.compareAndSet(false, true)) {
+                                sLastPromptAtMs = android.os.SystemClock.elapsedRealtime();
                                 try {
                                     activity.requestPermissions(missingArr, REQUEST_CODE);
                                 } catch (Throwable t) {
