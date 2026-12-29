@@ -74,14 +74,16 @@ object Patcher {
                     .build()
             )
             .keystore(
-                if (MyKeyStore.useDefault) KeystoreSpec.builtIn()
-                else
-                    KeystoreSpec.of(
-                        MyKeyStore.file,
-                        Configs.keyStorePassword,
-                        Configs.keyStoreAlias,
-                        Configs.keyStoreAliasPassword,
-                    )
+                org.lsposed.lspatch.signing.KeyRotationConfig.getInstance(lspApp).effectiveKeystoreSpec(
+                    if (MyKeyStore.useDefault) KeystoreSpec.builtIn()
+                    else
+                        KeystoreSpec.of(
+                            MyKeyStore.file,
+                            Configs.keyStorePassword,
+                            Configs.keyStoreAlias,
+                            Configs.keyStoreAliasPassword,
+                        )
+                )
             )
             .build()
 

@@ -746,16 +746,17 @@ fun HomeScreen(navigator: Navigator) {
                 val krConfig = remember(context) { KeyRotationConfig.getInstance(context) }
                 val krEnabled by krConfig.enabled.collectAsStateWithLifecycle()
                 SheetAction(
-                    title = "Key rotation",
+                    title = "Global signing key",
                     icon = Icons.Rounded.Key,
                     onClick = {
                         showAppearance = false
                         showKeyRotation = true
                     },
                     subtitle = if (krEnabled && krConfig.hasPrimary()) {
-                        "Active · universal v3 signing lineage"
+                        "Active · ${krConfig.primaryName.ifBlank { "Custom key" }}" +
+                            (if (krConfig.hasLineage()) " · v3 lineage" else "")
                     } else {
-                        "Rotate signing keys & attach v3 lineage universally."
+                        "BKS/JKS/P12 global key & uncapped v3 rotation."
                     },
                 )
             },

@@ -134,13 +134,16 @@ object LocalAppsUpdater {
                     .build()
             )
             .keystore(
-                if (MyKeyStore.useDefault) KeystoreSpec.builtIn()
-                else
-                    KeystoreSpec.of(
-                        MyKeyStore.file,
-                        Configs.keyStorePassword,
-                        Configs.keyStoreAlias,
-                        Configs.keyStoreAliasPassword,
+                org.lsposed.lspatch.signing.KeyRotationConfig.getInstance(org.lsposed.lspatch.lspApp)
+                    .effectiveKeystoreSpec(
+                        if (MyKeyStore.useDefault) KeystoreSpec.builtIn()
+                        else
+                            KeystoreSpec.of(
+                                MyKeyStore.file,
+                                Configs.keyStorePassword,
+                                Configs.keyStoreAlias,
+                                Configs.keyStoreAliasPassword,
+                            )
                     )
             )
             .build()

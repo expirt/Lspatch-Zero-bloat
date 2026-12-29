@@ -318,7 +318,8 @@ object PatchJobHost {
                             deleteRecursively()
                             mkdirs()
                         }
-                        val keystore =
+                        val krConfig = org.lsposed.lspatch.signing.KeyRotationConfig.getInstance(lspApp)
+                        val keystore = krConfig.effectiveKeystoreSpec(
                             if (MyKeyStore.useDefault) KeystoreSpec.builtIn()
                             else KeystoreSpec.of(
                                 MyKeyStore.file,
@@ -326,7 +327,9 @@ object PatchJobHost {
                                 Configs.keyStoreAlias,
                                 Configs.keyStoreAliasPassword,
                             )
+                        )
                         val unpatchedApks = ApkPatcher.unpatch(srcApks, outDir, keystore, JobLogger())
+                        krConfig.applyIfEnabled(unpatchedApks)
                         ConfigManager.clearScopeForApp(pkg)
 
                         _step.value = PatchStep.Installing(pkg)

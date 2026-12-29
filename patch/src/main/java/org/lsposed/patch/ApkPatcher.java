@@ -288,11 +288,12 @@ public final class ApkPatcher {
                         : "Register apk signer with custom keystore...");
         try {
             KeyStore keyStore = keystore.load(cl);
+            String resolvedAlias = keystore.resolveAlias(keyStore);
             KeyStore.PrivateKeyEntry entry = (KeyStore.PrivateKeyEntry) keyStore.getEntry(
-                    keystore.alias(),
+                    resolvedAlias,
                     new KeyStore.PasswordProtection(keystore.aliasPassword().toCharArray()));
             if (entry == null) {
-                throw new PatchException("No key named '" + keystore.alias() + "' in the keystore");
+                throw new PatchException("No key named '" + resolvedAlias + "' in the keystore");
             }
             new SigningExtension(SigningOptions.builder()
                             .setMinSdkVersion(28)
