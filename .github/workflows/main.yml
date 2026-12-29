@@ -51,14 +51,8 @@ jobs:
     - name: Write signing key
       if: github.event_name != 'pull_request'
       run: |
-        if [ -n "${{ secrets.KEY_STORE }}" ]; then
-          echo "${{ secrets.KEY_STORE }}" | base64 --decode > key_old.bks
-        fi
         if [ -n "${{ secrets.NEW_KEY_STORE }}" ]; then
           echo "${{ secrets.NEW_KEY_STORE }}" | base64 --decode > key_new.bks
-        fi
-        if [ -n "${{ secrets.SIGNING_LINEAGE }}" ]; then
-          echo "${{ secrets.SIGNING_LINEAGE }}" | base64 --decode > signing.lineage
         fi
 
     - name: Setup Java
@@ -157,86 +151,32 @@ jobs:
         echo "Aligning $APK..."
         python3 .github/scripts/align_so_16k.py "$APK" "${APK}.aligned"
         mv "${APK}.aligned" "$APK"
-        if [ -f key_old.bks ] && [ -n "${{ secrets.KEY_STORE_PASSWORD }}" ]; then
+        if [ -f key_new.bks ] && [ -n "${{ secrets.NEW_KEY_STORE_PASSWORD }}" ]; then
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libbcprov-java
           BCPROV=$(find /usr/share/java -name 'bcprov*.jar' | head -n 1)
-          echo "Converting BKS keystores with $BCPROV..."
+          echo "Converting fnrod BKS keystore with $BCPROV..."
           keytool -importkeystore -noprompt \
-            -srckeystore key_old.bks -srcstoretype BKS \
-            -srcstorepass "${{ secrets.KEY_STORE_PASSWORD }}" \
-            -srcalias "${{ secrets.ALIAS }}" -srckeypass "${{ secrets.KEY_PASSWORD }}" \
-            -destkeystore key_old.p12 -deststoretype PKCS12 \
-            -deststorepass "${{ secrets.KEY_STORE_PASSWORD }}" \
-            -destkeypass "${{ secrets.KEY_PASSWORD }}" \
+            -srckeystore key_new.bks -srcstoretype BKS \
+            -srcstorepass "${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
+            -srcalias "${{ secrets.NEW_ALIAS }}" -srckeypass "${{ secrets.NEW_KEY_PASSWORD }}" \
+            -destkeystore key_new.p12 -deststoretype PKCS12 \
+            -deststorepass "${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
+            -destkeypass "${{ secrets.NEW_KEY_PASSWORD }}" \
             -providerclass org.bouncycastle.jce.provider.BouncyCastleProvider \
             -providerpath "$BCPROV"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          if [ -f key_new.bks ] && [ -f signing.lineage ] && [ -n "${{ secrets.NEW_KEY_STORE_PASSWORD }}" ]; then
-            keytool -importkeystore -noprompt \
-              -srckeystore key_new.bks -srcstoretype BKS \
-              -srcstorepass "${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
-              -srcalias "${{ secrets.NEW_ALIAS }}" -srckeypass "${{ secrets.NEW_KEY_PASSWORD }}" \
-              -destkeystore key_new.p12 -deststoretype PKCS12 \
-              -deststorepass "${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
-              -destkeypass "${{ secrets.NEW_KEY_PASSWORD }}" \
-              -providerclass org.bouncycastle.jce.provider.BouncyCastleProvider \
-              -providerpath "$BCPROV"
-            echo "Signing with rotated v3 lineage via $APKSIGNER (v3-only, rotation-min-sdk 28)..."
-            "$APKSIGNER" sign \
-              --ks key_new.p12 \
-              --ks-pass "pass:${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
-              --ks-key-alias "${{ secrets.NEW_ALIAS }}" \
-              --key-pass "pass:${{ secrets.NEW_KEY_PASSWORD }}" \
-              --next-signer \
-              --ks key_old.p12 \
-              --ks-pass "pass:${{ secrets.KEY_STORE_PASSWORD }}" \
-              --ks-key-alias "${{ secrets.ALIAS }}" \
-              --key-pass "pass:${{ secrets.KEY_PASSWORD }}" \
-              --lineage signing.lineage \
-              --rotation-min-sdk-version 28 \
-              --min-sdk-version 28 \
-              --v1-signing-enabled false \
-              --v2-signing-enabled false \
-              --v3-signing-enabled true \
-              "$APK" || \
-            "$APKSIGNER" sign \
-              --ks key_old.p12 \
-              --ks-pass "pass:${{ secrets.KEY_STORE_PASSWORD }}" \
-              --ks-key-alias "${{ secrets.ALIAS }}" \
-              --key-pass "pass:${{ secrets.KEY_PASSWORD }}" \
-              --lineage signing.lineage \
-              --rotation-min-sdk-version 28 \
-              --min-sdk-version 28 \
-              --v1-signing-enabled false \
-              --v2-signing-enabled false \
-              --v3-signing-enabled true \
-              "$APK" || \
-            "$APKSIGNER" sign \
-              --ks key_new.p12 \
-              --ks-pass "pass:${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
-              --ks-key-alias "${{ secrets.NEW_ALIAS }}" \
-              --key-pass "pass:${{ secrets.NEW_KEY_PASSWORD }}" \
-              --lineage signing.lineage \
-              --rotation-min-sdk-version 28 \
-              --min-sdk-version 28 \
-              --v1-signing-enabled false \
-              --v2-signing-enabled false \
-              --v3-signing-enabled true \
-              "$APK"
-          else
-            echo "Signing with $APKSIGNER..."
-            "$APKSIGNER" sign \
-              --ks key_old.p12 \
-              --ks-pass "pass:${{ secrets.KEY_STORE_PASSWORD }}" \
-              --ks-key-alias "${{ secrets.ALIAS }}" \
-              --key-pass "pass:${{ secrets.KEY_PASSWORD }}" \
-              --min-sdk-version 28 \
-              --v1-signing-enabled true \
-              --v2-signing-enabled true \
-              --v3-signing-enabled true \
-              "$APK"
-          fi
-          rm -f key_old.bks key_new.bks key_old.p12 key_new.p12 signing.lineage
+          echo "Signing with $APKSIGNER (v1+v2+v3)..."
+          "$APKSIGNER" sign \
+            --ks key_new.p12 \
+            --ks-pass "pass:${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
+            --ks-key-alias "${{ secrets.NEW_ALIAS }}" \
+            --key-pass "pass:${{ secrets.NEW_KEY_PASSWORD }}" \
+            --min-sdk-version 28 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            "$APK"
+          rm -f key_new.bks key_new.p12
           "$APKSIGNER" verify --verbose --print-certs "$APK"
         fi
         python3 .github/scripts/align_so_16k.py --verify "$APK"
