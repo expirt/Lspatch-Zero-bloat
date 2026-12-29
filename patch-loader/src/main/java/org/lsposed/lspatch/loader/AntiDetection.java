@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.os.Build;
 import android.os.Debug;
 import android.provider.Settings;
 import android.util.Log;
@@ -102,7 +103,7 @@ public final class AntiDetection {
                 hookHideWifiScan();
             }
             if (master || fc.spoofInstaller) {
-                hookSpoofInstaller(selfPackage);
+                hookSpoofInstaller(context, selfPackage);
             }
             if (master || fc.hideAccounts) {
                 hookHideAccounts();
@@ -540,20 +541,86 @@ public final class AntiDetection {
         }
     }
 
-    private static void hookSpoofInstaller(final String selfPackage) {
+    private static final String[] KNOWN_STORES = {
+            "com.android.vending",
+            "com.sec.android.app.samsungapps",
+            "com.heytap.market",
+            "com.oppo.market",
+            "com.bbk.appstore",
+            "com.xiaomi.market",
+            "com.huawei.appmarket",
+            "com.hihonor.appmarket",
+            "com.meizu.mstore",
+    };
+
+    private static String resolveSpoofedStore(Context context) {
+        if (context != null) {
+            PackageManager pm = context.getPackageManager();
+            for (String candidate : KNOWN_STORES) {
+                try {
+                    pm.getPackageInfo(candidate, 0);
+                    return candidate;
+                } catch (Throwable ignored) {}
+            }
+        }
+        return "com.android.vending";
+    }
+
+    private static void hookSpoofInstaller(final Context context, final String selfPackage) {
+        final String store = resolveSpoofedStore(context);
         try {
             Class<?> appPm = Class.forName("android.app.ApplicationPackageManager");
             XposedBridge.hookAllMethods(appPm, "getInstallerPackageName", new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     if (param.args.length >= 1 && selfPackage.equals(param.args[0])) {
-                        param.setResult("com.android.vending");
+                        param.setResult(store);
                     }
                 }
             });
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                XposedBridge.hookAllMethods(appPm, "getInstallSourceInfo", new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args.length >= 1 && selfPackage.equals(param.args[0])) {
+                            Object fake = createFakeInstallSourceInfo(store);
+                            if (fake != null) {
+                                param.setResult(fake);
+                            }
+                        }
+                    }
+                });
+            }
+            Log.i(TAG, "InstallSource spoof armed (" + store + ")");
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to hook installer package", t);
+            Log.w(TAG, "Failed to hook installer source", t);
         }
+    }
+
+    private static Object createFakeInstallSourceInfo(String storePkg) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null;
+        try {
+            Class<?> cls = Class.forName("android.content.pm.InstallSourceInfo");
+            for (java.lang.reflect.Constructor<?> c : cls.getDeclaredConstructors()) {
+                c.setAccessible(true);
+                Class<?>[] pt = c.getParameterTypes();
+                // API 30-32: (String initiating, SigningInfo, String originating, String installing)
+                if (pt.length == 4 && pt[0] == String.class && pt[2] == String.class && pt[3] == String.class) {
+                    return c.newInstance(storePkg, null, storePkg, storePkg);
+                }
+                // API 33+: (String initiating, SigningInfo, String originating, String installing, String updateOwner, int packageSource)
+                if (pt.length == 6 && pt[0] == String.class && pt[2] == String.class && pt[3] == String.class) {
+                    return c.newInstance(storePkg, null, storePkg, storePkg, storePkg, 2 /* PACKAGE_SOURCE_STORE */);
+                }
+                // API 34+: 5-arg variants
+                if (pt.length == 5 && pt[0] == String.class && pt[2] == String.class && pt[3] == String.class) {
+                    return c.newInstance(storePkg, null, storePkg, storePkg, storePkg);
+                }
+            }
+        } catch (Throwable t) {
+            Log.d(TAG, "createFakeInstallSourceInfo failed: " + t.getMessage());
+        }
+        return null;
     }
 
     private static void hookHideAccounts() {

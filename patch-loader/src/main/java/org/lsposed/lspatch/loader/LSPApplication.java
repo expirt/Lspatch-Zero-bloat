@@ -106,6 +106,8 @@ public class LSPApplication {
         if (config.optBoolean("crashDebugger")) {
             CrashDebugger.install(context);
         }
+        XcrCrashCapture.install(context);
+        XcrCrashCapture.stage("service_init");
 
         Log.d(TAG, "Initialize service client");
         IFrameworkService service;
@@ -120,6 +122,7 @@ public class LSPApplication {
         }
 
         activeFeatures = resolveFeatures(context, managerPackage);
+        XcrCrashCapture.stage("features_loaded");
 
         disableProfile(context);
 
@@ -181,6 +184,7 @@ public class LSPApplication {
         // WARN: Since it uses `XResource`, the following class should not be initialized
         // before forkPostCommon is invoke. Otherwise, you will get failure of XResources
         Log.i(TAG, "Load modules");
+        XcrCrashCapture.stage("modules_loading");
         try {
             loadModulesAndDeliver(context);
             int modCount = 0;
@@ -196,6 +200,7 @@ public class LSPApplication {
             Log.e(TAG, "loadModulesAndDeliver failed", t);
         }
         Log.i(TAG, "Modules initialized");
+        XcrCrashCapture.complete();
 
         // Install signature bypass before the class loader -- and thus the app factory's <clinit> -- is
         // realized, so a signature/APK read performed from that initializer already sees the spoof.

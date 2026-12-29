@@ -279,6 +279,37 @@ public class SigBypass {
         }
     }
 
+    /**
+     * Normalizes {@code checkSignatures(String, String)} and {@code checkSignatures(int, int)}
+     * when a patched app verifies its own signature identity in Zero-bloat mode.
+     */
+    private static void hookCheckSignatures(Context context) {
+        try {
+            String self = context.getPackageName();
+            int selfUid = android.os.Process.myUid();
+            Class<?> apm = Class.forName("android.app.ApplicationPackageManager");
+            XposedBridge.hookAllMethods(apm, "checkSignatures", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.args == null || param.args.length < 2) return;
+                    Object res = param.getResult();
+                    if (!(res instanceof Integer) || ((Integer) res) == PackageManager.SIGNATURE_MATCH) return;
+                    if (param.args[0] instanceof String p1 && param.args[1] instanceof String p2) {
+                        if (self.equals(p1) && self.equals(p2)) {
+                            param.setResult(PackageManager.SIGNATURE_MATCH);
+                        }
+                    } else if (param.args[0] instanceof Integer u1 && param.args[1] instanceof Integer u2) {
+                        if (u1 == selfUid && u2 == selfUid) {
+                            param.setResult(PackageManager.SIGNATURE_MATCH);
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            XLog.d(TAG, "hookCheckSignatures skipped: " + t.getMessage());
+        }
+    }
+
     static void doSigBypass(Context context, int sigBypassLevel) throws IOException {
         if (sigBypassLevel >= Constants.SIGBYPASS_LV_PM) {
             // Prime the cache so hasSigningCertificate has the original on hand from the first call.
@@ -288,6 +319,7 @@ public class SigBypass {
             hookApplicationPackageManager(context);
             hookPackageArchiveInfo(context);
             hookSigningCertificateCheck(context);
+            hookCheckSignatures(context);
         }
 
         // Level 6 (Neon) additionally wraps ActivityThread.sPackageManager so direct binder-layer
