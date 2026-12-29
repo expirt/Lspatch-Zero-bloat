@@ -1,7 +1,10 @@
 package org.lsposed.lspatch.ui.page
 
 import org.matrix.vector.ui.SheetAction
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Reorder
+import org.lsposed.lspatch.signing.KeyRotationConfig
+import org.lsposed.lspatch.ui.component.KeyRotationSheet
 import org.lsposed.lspatch.ui.component.rememberAppIcons
 import org.matrix.vector.ui.show
 import org.matrix.vector.ui.SnackbarTone
@@ -203,6 +206,7 @@ fun HomeScreen(navigator: Navigator) {
     }
 
     var showAppearance by remember { mutableStateOf(false) }
+    var showKeyRotation by remember { mutableStateOf(false) }
     var showLanguage by remember { mutableStateOf(false) }
     val ambienceKey by LSPSettings.headerAmbience.collectAsStateWithLifecycle()
     val granted = ShizukuApi.isPermissionGranted
@@ -739,8 +743,26 @@ fun HomeScreen(navigator: Navigator) {
                     },
                     subtitle = stringResource(UiR.string.settings_rearrange_panels_summary),
                 )
+                val krConfig = remember(context) { KeyRotationConfig.getInstance(context) }
+                val krEnabled by krConfig.enabled.collectAsStateWithLifecycle()
+                SheetAction(
+                    title = "Key rotation",
+                    icon = Icons.Rounded.Key,
+                    onClick = {
+                        showAppearance = false
+                        showKeyRotation = true
+                    },
+                    subtitle = if (krEnabled && krConfig.hasPrimary()) {
+                        "Active · universal v3 signing lineage"
+                    } else {
+                        "Rotate signing keys & attach v3 lineage universally."
+                    },
+                )
             },
         )
+    }
+    if (showKeyRotation) {
+        KeyRotationSheet(onDismiss = { showKeyRotation = false })
     }
     if (showLanguage) {
         LanguageSheet(

@@ -90,6 +90,8 @@ object LocalAppsUpdater {
             val spec = specFor(pkg, recovered.originApks, config, managerPackageName)
             val produced = ApkPatcher(logger, spec).patch()
             if (produced.isEmpty()) throw java.io.IOException("patcher produced no apk for $pkg")
+            org.lsposed.lspatch.signing.KeyRotationConfig.getInstance(org.lsposed.lspatch.lspApp)
+                .applyIfEnabled(produced) { logger.i(it) }
             val (status, message) = LSPPackageManager.installFiles(produced, useShizuku = true)
             if (status != PackageInstaller.STATUS_SUCCESS) {
                 throw java.io.IOException("install failed: $message")

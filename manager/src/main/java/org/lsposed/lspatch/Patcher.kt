@@ -109,6 +109,8 @@ object Patcher {
             val outputDir = PatchOutputStore.prepare(effectivePkg)
             val produced = ApkPatcher(logger, request.toSpec(outputDir)).patch()
             if (produced.isEmpty()) throw java.io.IOException("The patcher produced no apk")
+            org.lsposed.lspatch.signing.KeyRotationConfig.getInstance(lspApp)
+                .applyIfEnabled(produced) { logger.i(it) }
             produced
         }
 }
