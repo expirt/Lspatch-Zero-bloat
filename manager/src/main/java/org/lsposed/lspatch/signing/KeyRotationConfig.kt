@@ -69,6 +69,60 @@ class KeyRotationConfig private constructor(private val context: Context) {
         get() = prefs.getString(KEY_PRIMARY_FORMAT, "") ?: ""
         set(v) = prefs.edit().putString(KEY_PRIMARY_FORMAT, v).apply()
 
+    var pendingOldAlias: String
+        get() = prefs.getString(KEY_PENDING_OLD_ALIAS, "") ?: ""
+        set(v) = prefs.edit().putString(KEY_PENDING_OLD_ALIAS, v).apply()
+
+    var pendingOldPass: String
+        get() = prefs.getString(KEY_PENDING_OLD_PASS, "") ?: ""
+        set(v) = prefs.edit().putString(KEY_PENDING_OLD_PASS, v).apply()
+
+    /** Saves the final keystore file bytes immediately even before password validation. */
+    fun savePrimaryFileOnly(bytes: ByteArray, fileName: String) {
+        primaryKeystoreFile.writeBytes(bytes)
+        primaryName = fileName
+    }
+
+    /** Adds an old keystore file immediately even before password validation. */
+    fun addChainKeyRaw(bytes: ByteArray, fileName: String, alias: String, pass: String): ChainKeyItem {
+        val id = UUID.randomUUID().toString().replace("-", "").take(10)
+        chainFile(id).writeBytes(bytes)
+        val item = ChainKeyItem(
+            id = id,
+            fileName = fileName,
+            alias = alias,
+            password = pass,
+            format = guessFormatFromName(fileName),
+            sha1 = "",
+        )
+        saveChain(_chain.value + item)
+        return item
+    }
+
+    fun updateChainKey(id: String, alias: String, pass: String, format: String? = null, sha1: String? = null) {
+        val next = _chain.value.map { item ->
+            if (item.id == id) {
+                item.copy(
+                    alias = alias,
+                    password = pass,
+                    format = format ?: item.format,
+                    sha1 = sha1 ?: item.sha1,
+                )
+            } else item
+        }
+        saveChain(next)
+    }
+
+    private fun guessFormatFromName(fileName: String): String {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".bks") -> "BKS"
+            lower.endsWith(".jks") -> "JKS"
+            lower.endsWith(".p12") || lower.endsWith(".pfx") -> "PKCS12"
+            else -> "AUTO"
+        }
+    }
+
     var oldName: String
         get() = prefs.getString(KEY_OLD_NAME, "") ?: ""
         set(v) = prefs.edit().putString(KEY_OLD_NAME, v).apply()
@@ -317,6 +371,8 @@ class KeyRotationConfig private constructor(private val context: Context) {
         private const val KEY_PRIMARY_ALIAS = "primary_alias"
         private const val KEY_PRIMARY_PASS = "primary_pass"
         private const val KEY_PRIMARY_FORMAT = "primary_format"
+        private const val KEY_PENDING_OLD_ALIAS = "pending_old_alias"
+        private const val KEY_PENDING_OLD_PASS = "pending_old_pass"
         private const val KEY_OLD_NAME = "old_name"
         private const val KEY_OLD_ALIAS = "old_alias"
         private const val KEY_OLD_PASS = "old_pass"

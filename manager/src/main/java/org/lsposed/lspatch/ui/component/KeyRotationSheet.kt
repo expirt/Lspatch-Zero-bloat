@@ -16,8 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,11 +57,9 @@ import org.lsposed.lspatch.signing.KeyRotationEngine
 /**
  * Single unified global signing key & optional uncapped key-rotation sheet.
  *
- * Flow:
- * 1. (Optional) Add old key(s) in order (#1 -> #2 -> ...) if rotating from older key(s).
- * 2. Pick the final (new) signing key.
- * 3. Tap "Save & Apply" — automatically generates the v3 lineage when old keys are present,
- *    or sets the final key directly otherwise. Applies globally to every next patch/update/unpatch.
+ * - Attached files are persisted and shown immediately as cards (whether picked before or after password).
+ * - Alias & password inputs are persisted immediately to SharedPreferences so they are never forgotten.
+ * - Status/error feedback is displayed directly above the action button.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,19 +72,23 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
     val summary by config.summary.collectAsStateWithLifecycle()
     val oldKeys by config.chain.collectAsStateWithLifecycle()
 
-    var useCustom by remember { mutableStateOf(enabled) }
+    var useCustom by remember { mutableStateOf(enabled || config.hasPrimary() || oldKeys.isNotEmpty()) }
 
-    // Step 1: optional old keys
-    var oldAliasInput by remember { mutableStateOf("") }
-    var oldPassInput by remember { mutableStateOf("") }
+    // Step 1: optional old keys (persisted immediately)
+    var oldAliasInput by remember { mutableStateOf(config.pendingOldAlias) }
+    var oldPassInput by remember { mutableStateOf(config.pendingOldPass) }
 
-    // Step 2: final signing key
+    // Step 2: final signing key (persisted immediately)
     var finalName by remember { mutableStateOf(config.primaryName) }
     var finalAlias by remember { mutableStateOf(config.primaryAlias) }
     var finalPass by remember { mutableStateOf(config.primaryPass) }
     var finalFormat by remember { mutableStateOf(config.primaryFormat) }
+    var finalBytesLen by remember {
+        mutableStateOf(if (config.primaryKeystoreFile.exists()) config.primaryKeystoreFile.length() else 0L)
+    }
 
     var statusText by remember { mutableStateOf("") }
+    var statusIsError by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
     fun queryDisplayName(uri: Uri): String =
@@ -95,21 +100,42 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
     fun readBytes(uri: Uri): ByteArray? =
         runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
 
+    fun setStatus(msg: String, error: Boolean = false) {
+        statusText = msg
+        statusIsError = error
+    }
+
     val oldKeyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             busy = true
             scope.launch {
-                val msg = withContext(Dispatchers.IO) {
+                val pair = withContext(Dispatchers.IO) {
                     runCatching {
-                        val bytes = readBytes(uri) ?: error("Failed to read keystore")
+                        val bytes = readBytes(uri) ?: error("Could not read file")
                         val name = queryDisplayName(uri)
-                        val added = config.addChainKey(bytes, name, oldAliasInput.trim(), oldPassInput)
-                        oldAliasInput = ""
-                        oldPassInput = ""
-                        "Added old key #${oldKeys.size + 1}: ${added.fileName} (${added.format})"
-                    }.getOrElse { "Error: ${it.message}" }
+                        // Always attach immediately so user sees the file even if password isn't entered yet
+                        val added = config.addChainKeyRaw(bytes, name, oldAliasInput.trim(), oldPassInput)
+                        // Validate right away if password was already entered
+                        if (oldPassInput.isNotEmpty()) {
+                            runCatching {
+                                val s = KeyRotationEngine.loadSigner(bytes, "", oldPassInput, oldAliasInput.trim(), oldPassInput)
+                                config.updateChainKey(
+                                    added.id,
+                                    s.alias,
+                                    oldPassInput,
+                                    s.format,
+                                    KeyRotationEngine.formatDigest(s.cert.encoded, "SHA-1"),
+                                )
+                                "✓ Attached old key: $name (${s.format}, alias=${s.alias})" to false
+                            }.getOrElse {
+                                "Attached $name — check password/alias: ${it.message}" to true
+                            }
+                        } else {
+                            "✓ Attached old key: $name (enter its alias & password below)" to false
+                        }
+                    }.getOrElse { "Error: ${it.message}" to true }
                 }
-                statusText = msg
+                setStatus(pair.first, pair.second)
                 busy = false
             }
         }
@@ -119,19 +145,35 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
         if (uri != null) {
             busy = true
             scope.launch {
-                val msg = withContext(Dispatchers.IO) {
+                val pair = withContext(Dispatchers.IO) {
                     runCatching {
-                        val bytes = readBytes(uri) ?: error("Failed to read keystore")
+                        val bytes = readBytes(uri) ?: error("Could not read file")
                         val name = queryDisplayName(uri)
-                        val signer = config.savePrimaryKeystore(bytes, name, finalAlias.trim(), finalPass)
+                        // Always attach immediately so the card appears right away!
+                        config.savePrimaryFileOnly(bytes, name)
                         finalName = name
-                        finalAlias = signer.alias
-                        finalFormat = signer.format
+                        finalBytesLen = bytes.size.toLong()
                         useCustom = true
-                        "Final key ready: $name (${signer.format}, alias=${signer.alias})"
-                    }.getOrElse { "Error: ${it.message}" }
+
+                        if (finalPass.isNotEmpty()) {
+                            runCatching {
+                                val s = KeyRotationEngine.loadSigner(bytes, "", finalPass, finalAlias.trim(), finalPass)
+                                finalAlias = s.alias
+                                finalFormat = s.format
+                                config.primaryAlias = s.alias
+                                config.primaryFormat = s.format
+                                "✓ Attached final key: $name (${s.format}, alias=${s.alias})" to false
+                            }.getOrElse {
+                                finalFormat = "Check password"
+                                "Attached $name — check password/alias: ${it.message}" to true
+                            }
+                        } else {
+                            finalFormat = ""
+                            "✓ Attached final key: $name (enter password below)" to false
+                        }
+                    }.getOrElse { "Error: ${it.message}" to true }
                 }
-                statusText = msg
+                setStatus(pair.first, pair.second)
                 busy = false
             }
         }
@@ -142,9 +184,9 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
             val bytes = readBytes(uri)
             if (bytes != null && bytes.isNotEmpty()) {
                 config.saveLineage(bytes)
-                statusText = "Imported .lineage (${bytes.size} bytes)."
+                setStatus("✓ Imported .lineage (${bytes.size} bytes)")
             } else {
-                statusText = "Failed to read .lineage file."
+                setStatus("Failed to read .lineage file.", error = true)
             }
         }
     }
@@ -182,7 +224,7 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                         useCustom = it
                         if (!it) {
                             config.setEnabled(false)
-                            statusText = "Using built-in default keystore."
+                            setStatus("Using built-in default keystore.")
                         }
                     },
                 )
@@ -198,7 +240,7 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Add old key(s) first in order (#1 → #2 → …) if you want key rotation. Skip this if you only have one key.",
+                    text = "Pick old key(s) first in order (#1 → #2 → …) if you want key rotation. Skip this if you only have one key.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -208,15 +250,21 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                 ) {
                     OutlinedTextField(
                         value = oldAliasInput,
-                        onValueChange = { oldAliasInput = it },
-                        label = { Text("Alias (optional)") },
+                        onValueChange = {
+                            oldAliasInput = it
+                            config.pendingOldAlias = it.trim()
+                        },
+                        label = { Text("Old alias (optional)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = oldPassInput,
-                        onValueChange = { oldPassInput = it },
-                        label = { Text("Password") },
+                        onValueChange = {
+                            oldPassInput = it
+                            config.pendingOldPass = it
+                        },
+                        label = { Text("Old password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.weight(1f),
@@ -232,26 +280,68 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                 }
 
                 oldKeys.forEachIndexed { idx, item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    ElevatedCard(
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Old #${idx + 1} · ${item.fileName} (${item.format} · ${item.alias})",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = item.sha1,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = { config.removeChainKey(item.id) }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove old key")
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 8.dp),
+                                ) {
+                                    Text(
+                                        text = "Old #${idx + 1} · ${item.fileName} (${item.format})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    if (item.sha1.isNotBlank()) {
+                                        Text(
+                                            text = item.sha1,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { config.removeChainKey(item.id) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove old key")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = item.alias,
+                                    onValueChange = { config.updateChainKey(item.id, it.trim(), item.password) },
+                                    label = { Text("Alias") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedTextField(
+                                    value = item.password,
+                                    onValueChange = { config.updateChainKey(item.id, item.alias, it) },
+                                    label = { Text("Password") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -264,15 +354,53 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = if (finalName.isNotBlank()) {
-                        "$finalName" + (if (finalFormat.isNotBlank()) " · $finalFormat" else "")
-                    } else {
-                        "No key picked yet"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+
+                if (finalName.isNotBlank() && finalBytesLen > 0L) {
+                    ElevatedCard(
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp),
+                            ) {
+                                Text(
+                                    text = "Attached: $finalName",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${finalBytesLen / 1024} KB" +
+                                        (if (finalFormat.isNotBlank()) " · $finalFormat" else "") +
+                                        (if (finalAlias.isNotBlank()) " · alias: $finalAlias" else ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "No final key attached yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -283,7 +411,7 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                             finalAlias = it
                             config.primaryAlias = it.trim()
                         },
-                        label = { Text("Alias (optional)") },
+                        label = { Text("Final alias (optional)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
@@ -293,7 +421,7 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                             finalPass = it
                             config.primaryPass = it
                         },
-                        label = { Text("Password") },
+                        label = { Text("Final password") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.weight(1f),
@@ -304,20 +432,27 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                     onClick = { finalKeyPicker.launch(arrayOf("*/*")) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(if (finalName.isNotBlank()) "Change final key" else "Pick final key")
+                    Text(if (finalName.isNotBlank() && finalBytesLen > 0L) "Change final key" else "Pick final key")
                 }
 
                 HorizontalDivider()
 
-                // SAVE & APPLY
+                if (statusText.isNotBlank()) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (statusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    )
+                }
+
                 Button(
-                    enabled = config.hasPrimary() && !busy,
+                    enabled = finalBytesLen > 0L && !busy,
                     onClick = {
                         busy = true
                         scope.launch {
-                            val result = withContext(Dispatchers.IO) {
+                            val pair = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    // Re-validate final key with current alias/password fields
                                     val finalBytes = config.primaryKeystoreFile.readBytes()
                                     val finalSigner = KeyRotationEngine.loadSigner(
                                         finalBytes, "", finalPass, finalAlias.trim(), finalPass
@@ -325,23 +460,29 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                                     config.primaryAlias = finalSigner.alias
                                     config.primaryPass = finalPass
                                     config.primaryFormat = finalSigner.format
+                                    finalAlias = finalSigner.alias
+                                    finalFormat = finalSigner.format
 
                                     if (oldKeys.isNotEmpty()) {
-                                        // Build uncapped rotation lineage: old #1 -> old #2 -> ... -> final
                                         val signers = mutableListOf<KeyRotationEngine.LoadedSigner>()
                                         for (item in oldKeys) {
                                             val f = config.chainFile(item.id)
                                             require(f.exists()) { "Missing old key file: ${item.fileName}" }
-                                            signers.add(
-                                                KeyRotationEngine.loadSigner(
-                                                    f.readBytes(), item.format, item.password, item.alias, item.password
-                                                )
+                                            val s = KeyRotationEngine.loadSigner(
+                                                f.readBytes(), "", item.password, item.alias, item.password
                                             )
+                                            config.updateChainKey(
+                                                item.id,
+                                                s.alias,
+                                                item.password,
+                                                s.format,
+                                                KeyRotationEngine.formatDigest(s.cert.encoded, "SHA-1"),
+                                            )
+                                            signers.add(s)
                                         }
                                         signers.add(finalSigner)
                                         KeyRotationEngine.createLineageChain(signers, config.lineageFile)
 
-                                        // Keep oldest signer for v1+v2 alongside v3 lineage
                                         val first = oldKeys.first()
                                         config.oldKeystoreFile.writeBytes(config.chainFile(first.id).readBytes())
                                         config.oldName = first.fileName
@@ -351,17 +492,16 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                                         val desc = KeyRotationEngine.describeLineage(config.lineageFile.readBytes())
                                         config.updateSummary(desc)
                                         config.setEnabled(true)
-                                        "✓ Saved & active globally (${signers.size}-key v3 rotation)\n$desc"
+                                        ("✓ Saved & active globally (${signers.size}-key v3 rotation)\n$desc") to false
                                     } else {
-                                        // Single custom global signing key (no rotation)
                                         config.clearOldKeystore()
                                         config.clearLineage()
                                         config.setEnabled(true)
-                                        "✓ Saved & active globally: ${config.primaryName} (${finalSigner.format}, alias=${finalSigner.alias})"
+                                        ("✓ Saved & active globally: ${config.primaryName} (${finalSigner.format}, alias=${finalSigner.alias})") to false
                                     }
-                                }.getOrElse { "Error: ${it.message}" }
+                                }.getOrElse { "Error: ${it.message}" to true }
                             }
-                            statusText = result
+                            setStatus(pair.first, pair.second)
                             busy = false
                         }
                     },
@@ -389,7 +529,10 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                                 finalAlias = ""
                                 finalPass = ""
                                 finalFormat = ""
-                                statusText = "Reset to built-in default keystore."
+                                finalBytesLen = 0L
+                                oldAliasInput = ""
+                                oldPassInput = ""
+                                setStatus("Reset to built-in default keystore.")
                             }
                         },
                     ) { Text("Reset to built-in") }
@@ -403,13 +546,12 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-
-            if (statusText.isNotBlank()) {
+            } else if (statusText.isNotBlank()) {
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
+                    color = if (statusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 )
             }
 
