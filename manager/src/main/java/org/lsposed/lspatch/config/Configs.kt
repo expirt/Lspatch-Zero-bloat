@@ -14,6 +14,8 @@ object Configs {
     private const val PREFS_KEEP_MANAGER_ALIVE = "keep_manager_alive"
     private const val PREFS_ASKED_STAY_ALIVE = "asked_stay_alive"
     private const val PREFS_GG_AUTO_START = "gg_auto_start"
+    private const val PREFS_VERIFIER_ENABLED = "verifier_enabled"
+    private const val PREFS_LOGS_ROOT_DIR = "logs_root_dir"
 
     var keyStorePassword by
         delegateStateOf(lspApp.prefs.getString(PREFS_KEYSTORE_PASSWORD, "123456")!!) {
@@ -61,5 +63,17 @@ object Configs {
     var ggAutoStart by
         delegateStateOf(lspApp.prefs.getBoolean(PREFS_GG_AUTO_START, true)) {
             lspApp.prefs.edit().putBoolean(PREFS_GG_AUTO_START, it).apply()
+        }
+
+    /** Whether patched apps run the live runtime verifier and save per-app verify.log files. */
+    var verifierEnabled by
+        delegateStateOf(lspApp.prefs.getBoolean(PREFS_VERIFIER_ENABLED, true)) {
+            lspApp.prefs.edit().putBoolean(PREFS_VERIFIER_ENABLED, it).apply()
+        }
+
+    /** Main directory where every patched app writes its own subfolder (<logsRootDir>/<pkg>/). */
+    var logsRootDir by
+        delegateStateOf(lspApp.prefs.getString(PREFS_LOGS_ROOT_DIR, "/storage/emulated/0/.lspatch_logs")!!) {
+            lspApp.prefs.edit().putString(PREFS_LOGS_ROOT_DIR, it).apply()
         }
 }

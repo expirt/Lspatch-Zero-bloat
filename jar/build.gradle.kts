@@ -44,7 +44,6 @@ tasks.register<Jar>("buildDebug") {
     dependsOn(":meta-loader:copyDexDebug")
     dependsOn(":patch-loader:copyDexDebug")
     dependsOn(":patch-loader:copySoDebug")
-    dependsOn(":patch-loader:copyGgApkDebug")
     configure("debug")
 }
 
@@ -52,6 +51,5 @@ tasks.register<Jar>("buildRelease") {
     dependsOn(":meta-loader:copyDexRelease")
     dependsOn(":patch-loader:copyDexRelease")
     dependsOn(":patch-loader:copySoRelease")
-    dependsOn(":patch-loader:copyGgApkRelease")
     configure("release")
 }

@@ -259,19 +259,7 @@ public class LSPApplication {
             }
         }
 
-        boolean lmeEnabled = config.optBoolean("liveMemoryEditor", false);
-        if (activeFeatures != null && activeFeatures.liveMemoryEditor != null) {
-            lmeEnabled = activeFeatures.liveMemoryEditor;
-        }
-        if (lmeEnabled) {
-            try {
-                LiveMemoryEditor.install(context, service);
-                SelfTestReporter.markStageOk("liveMemoryEditor", "Installed");
-            } catch (Throwable t) {
-                SelfTestReporter.recordError("liveMemoryEditor", t);
-                Log.e(TAG, "LiveMemoryEditor failed", t);
-            }
-        }
+        // GameGuardian / LiveMemoryEditor feature removed.
 
         // LSPatchDocumentsProvider and DummyAccessibilityService reside in meta-loader (base APK companion dex),
         // so they are already directly resolvable by appClassLoader without any ClassLoader bridging.

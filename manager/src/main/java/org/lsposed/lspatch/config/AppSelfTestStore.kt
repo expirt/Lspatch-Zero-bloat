@@ -35,4 +35,33 @@ object AppSelfTestStore {
         val f = fileFor(packageName)
         return if (f.exists()) f.lastModified() else 0L
     }
+
+    fun formatAsText(packageName: String, json: String): String {
+        return runCatching {
+            val root = org.json.JSONObject(json)
+            val sb = StringBuilder()
+            sb.appendLine("LSPatch Runtime Verification Log")
+            sb.appendLine("Package: $packageName")
+            sb.appendLine("PID: ${root.optInt("pid")} | API: ${root.optInt("api")} | Source: ${root.optString("source")}")
+            sb.appendLine("Time: ${root.optString("time")}")
+            sb.appendLine()
+            val checks = root.optJSONArray("checks")
+            if (checks != null) {
+                for (i in 0 until checks.length()) {
+                    val c = checks.optJSONObject(i) ?: continue
+                    val section = c.optString("section")
+                    val status = c.optString("status")
+                    val name = c.optString("name")
+                    val detail = c.optString("detail")
+                    val expected = c.optString("expected")
+                    val actual = c.optString("actual")
+                    sb.appendLine("[$section] [$status] $name: $detail")
+                    if (expected.isNotEmpty() || actual.isNotEmpty()) {
+                        sb.appendLine("    expected=$expected | actual=$actual")
+                    }
+                }
+            }
+            sb.toString()
+        }.getOrElse { json }
+    }
 }

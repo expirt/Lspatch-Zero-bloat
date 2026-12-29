@@ -296,12 +296,6 @@ public final class ApkPatcher {
                             && spec.manifestOverrides().features.needsNativeHooks())) {
                 addStoragePayload(dstZFile);
             }
-            boolean needsMemEdit = spec.manifestOverrides().liveMemoryEditor
-                    || (spec.manifestOverrides().features != null
-                            && Boolean.TRUE.equals(spec.manifestOverrides().features.liveMemoryEditor));
-            if (!spec.useManager() && needsMemEdit) {
-                addMemEditPayload(dstZFile, false);
-            }
             if (spec.manifestOverrides().embeddedBackupPath != null) {
                 addEmbeddedBackup(dstZFile, spec.manifestOverrides().embeddedBackupPath);
             }

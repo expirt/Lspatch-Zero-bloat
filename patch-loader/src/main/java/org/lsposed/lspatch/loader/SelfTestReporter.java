@@ -111,6 +111,10 @@ public final class SelfTestReporter {
             } catch (InterruptedException ignored) {
             }
             try {
+                if (!isVerifierEnabled(context, targetMgr)) {
+                    Log.i(TAG, "Runtime verifier disabled by Manager settings");
+                    return;
+                }
                 JSONObject report = runAllProbes(context, config, features, targetMgr);
                 sendReport(context, targetMgr, pkg, report.toString());
             } catch (Throwable err) {
@@ -119,6 +123,23 @@ public final class SelfTestReporter {
         }, "LSPatch-SelfTest");
         t.setDaemon(true);
         t.start();
+    }
+
+    private static boolean isVerifierEnabled(Context context, String managerPackage) {
+        List<String> candidates = new ArrayList<>();
+        if (managerPackage != null && !managerPackage.isEmpty()) candidates.add(managerPackage);
+        if (!candidates.contains(Constants.MANAGER_PACKAGE_NAME)) candidates.add(Constants.MANAGER_PACKAGE_NAME);
+        if (!candidates.contains("org.expirt.lspatch")) candidates.add("org.expirt.lspatch");
+        for (String mgr : candidates) {
+            try {
+                Uri uri = Uri.parse("content://" + mgr + Constants.MANAGER_CONFIG_AUTHORITY_SUFFIX);
+                Bundle res = context.getContentResolver().call(uri, "getVerifierSettings", context.getPackageName(), null);
+                if (res != null && res.containsKey("enabled")) {
+                    return res.getBoolean("enabled", true);
+                }
+            } catch (Throwable ignored) {}
+        }
+        return true;
     }
 
     private static void sendReport(Context context, String managerPackage, String pkg, String json) {

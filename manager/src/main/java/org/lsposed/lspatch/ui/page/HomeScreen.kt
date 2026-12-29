@@ -208,6 +208,7 @@ fun HomeScreen(navigator: Navigator) {
 
     var showAppearance by remember { mutableStateOf(false) }
     var showKeyRotation by remember { mutableStateOf(false) }
+    var showLogsDirDialog by remember { mutableStateOf(false) }
     var showLanguage by remember { mutableStateOf(false) }
     val ambienceKey by LSPSettings.headerAmbience.collectAsStateWithLifecycle()
     val granted = ShizukuApi.isPermissionGranted
@@ -739,6 +740,22 @@ fun HomeScreen(navigator: Navigator) {
                         "Built-in default key · tap to change or rotate."
                     },
                 )
+                ToggleRow(
+                    title = "Runtime verifier",
+                    icon = Icons.Rounded.Terminal,
+                    subtitle = "Check active/disabled patches on launch & save verify.log per app.",
+                    checked = Configs.verifierEnabled,
+                    onCheckedChange = { Configs.verifierEnabled = it },
+                )
+                SheetAction(
+                    title = "Logs folder",
+                    icon = Icons.Rounded.Badge,
+                    onClick = {
+                        showAppearance = false
+                        showLogsDirDialog = true
+                    },
+                    subtitle = "${Configs.logsRootDir}/<pkg>/",
+                )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 ToggleRow(
                     title = stringResource(R.string.appearance_floating_nav),
@@ -769,6 +786,33 @@ fun HomeScreen(navigator: Navigator) {
     }
     if (showKeyRotation) {
         KeyRotationSheet(onDismiss = { showKeyRotation = false })
+    }
+    if (showLogsDirDialog) {
+        var dirDraft by remember { mutableStateOf(Configs.logsRootDir) }
+        SharedAlertDialog(
+            onDismissRequest = { showLogsDirDialog = false },
+            title = { Text("Main logs folder") },
+            text = {
+                OutlinedTextField(
+                    value = dirDraft,
+                    onValueChange = { dirDraft = it.trim() },
+                    label = { Text("Each app gets <folder>/<pkg>/verify.log") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (dirDraft.isNotBlank()) {
+                        Configs.logsRootDir = dirDraft
+                    }
+                    showLogsDirDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogsDirDialog = false }) { Text("Cancel") }
+            },
+        )
     }
     if (showLanguage) {
         LanguageSheet(

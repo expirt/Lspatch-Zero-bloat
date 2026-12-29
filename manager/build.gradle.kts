@@ -86,7 +86,6 @@ afterEvaluate {
             ":meta-loader:copyDex$variantCapped",
             ":patch-loader:copyDex$variantCapped",
             ":patch-loader:copySo$variantCapped",
-            ":patch-loader:copyGgApk$variantCapped",
         )
         tasks.named("merge${variantCapped}Assets") { dependsOn(loaderArtifacts) }
 

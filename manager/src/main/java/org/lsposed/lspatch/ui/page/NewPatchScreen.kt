@@ -779,14 +779,6 @@ private fun ConfigureBody(
                 checked = request.speedProfileCompile,
                 onCheckedChange = onToggleSpeedProfile,
             )
-            GroupDivider()
-            ToggleRow(
-                title = "Live Memory Editor",
-                icon = Icons.Rounded.Tune,
-                subtitle = "Floating in-app memory scanner, editor & freezer overlay (no root needed)",
-                checked = request.liveMemoryEditor,
-                onCheckedChange = onToggleLiveMemoryEditor,
-            )
         }
 
         Spacer(Modifier.height(6.dp))

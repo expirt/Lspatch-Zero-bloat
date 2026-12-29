@@ -11,6 +11,7 @@ import android.os.Process
 import androidx.core.os.BundleCompat
 import org.lsposed.lspatch.config.AppFeaturesStore
 import org.lsposed.lspatch.config.AppSelfTestStore
+import org.lsposed.lspatch.config.Configs
 import org.lsposed.lspatch.share.memedit.MemEditTargetInfo
 import java.io.File
 
@@ -69,13 +70,27 @@ class ManagerConfigProvider : ContentProvider() {
                     putBinder("registry", MemEditBridgeRegistry.asBinder())
                 }
             }
+        } else if (method == "getVerifierSettings") {
+            return Bundle().apply {
+                putBoolean("enabled", Configs.verifierEnabled)
+                putString("logsRootDir", Configs.logsRootDir)
+            }
         } else if (method == "reportSelfTest") {
             val uid = Binder.getCallingUid()
             val pkgs = ctx.packageManager.getPackagesForUid(uid)
             val targetPkg = if (arg != null && pkgs?.contains(arg) == true) arg else pkgs?.firstOrNull()
             val reportJson = extras?.getString("reportJson")
+            if (!Configs.verifierEnabled) {
+                return Bundle().apply { putBoolean("ok", true); putBoolean("disabled", true) }
+            }
             if (targetPkg != null && !reportJson.isNullOrBlank()) {
                 AppSelfTestStore.putJson(targetPkg, reportJson)
+                runCatching {
+                    val rootDir = File(Configs.logsRootDir.ifBlank { "/storage/emulated/0/.lspatch_logs" })
+                    val appDir = File(rootDir, targetPkg).apply { if (!exists()) mkdirs() }
+                    val pretty = AppSelfTestStore.formatAsText(targetPkg, reportJson)
+                    File(appDir, "verify.log").writeText(pretty)
+                }
                 return Bundle().apply { putBoolean("ok", true) }
             }
         }

@@ -49,15 +49,8 @@ androidComponents.onVariants { variant ->
         into("${rootProject.projectDir}/out/assets/${variant.name}/lspatch/so")
     }
 
-    task<Copy>("copyGgApk$variantCapped") {
-        from("src/main/gg_assets/gg.apk")
-        into("${rootProject.projectDir}/out/assets/${variant.name}/lspatch")
-    }
-
-
-    task("copy$variantCapped") {
+    task<Copy>("copy$variantCapped") {
         dependsOn("copySo$variantCapped")
-        dependsOn("copyGgApk$variantCapped")
         dependsOn("copyDex$variantCapped")
 
         doLast {
