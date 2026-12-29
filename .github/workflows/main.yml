@@ -183,15 +183,15 @@ jobs:
               -providerpath "$BCPROV"
             echo "Signing with rotated v3 lineage via $APKSIGNER..."
             "$APKSIGNER" sign \
-              --ks key_old.p12 \
-              --ks-pass "pass:${{ secrets.KEY_STORE_PASSWORD }}" \
-              --ks-key-alias "${{ secrets.ALIAS }}" \
-              --key-pass "pass:${{ secrets.KEY_PASSWORD }}" \
-              --next-signer \
               --ks key_new.p12 \
               --ks-pass "pass:${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
               --ks-key-alias "${{ secrets.NEW_ALIAS }}" \
               --key-pass "pass:${{ secrets.NEW_KEY_PASSWORD }}" \
+              --next-signer \
+              --ks key_old.p12 \
+              --ks-pass "pass:${{ secrets.KEY_STORE_PASSWORD }}" \
+              --ks-key-alias "${{ secrets.ALIAS }}" \
+              --key-pass "pass:${{ secrets.KEY_PASSWORD }}" \
               --lineage signing.lineage \
               --min-sdk-version 28 \
               --v1-signing-enabled true \
