@@ -181,7 +181,7 @@ jobs:
               -destkeypass "${{ secrets.NEW_KEY_PASSWORD }}" \
               -providerclass org.bouncycastle.jce.provider.BouncyCastleProvider \
               -providerpath "$BCPROV"
-            echo "Signing with rotated v3 lineage via $APKSIGNER (v2+v3, min-sdk 28)..."
+            echo "Signing with rotated v3 lineage via $APKSIGNER (v3-only, min-sdk 28)..."
             "$APKSIGNER" sign \
               --ks key_new.p12 \
               --ks-pass "pass:${{ secrets.NEW_KEY_STORE_PASSWORD }}" \
@@ -195,7 +195,7 @@ jobs:
               --lineage signing.lineage \
               --min-sdk-version 28 \
               --v1-signing-enabled false \
-              --v2-signing-enabled true \
+              --v2-signing-enabled false \
               --v3-signing-enabled true \
               "$APK" || \
             "$APKSIGNER" sign \
@@ -206,7 +206,7 @@ jobs:
               --lineage signing.lineage \
               --min-sdk-version 28 \
               --v1-signing-enabled false \
-              --v2-signing-enabled true \
+              --v2-signing-enabled false \
               --v3-signing-enabled true \
               "$APK" || \
             "$APKSIGNER" sign \
@@ -217,7 +217,7 @@ jobs:
               --lineage signing.lineage \
               --min-sdk-version 28 \
               --v1-signing-enabled false \
-              --v2-signing-enabled true \
+              --v2-signing-enabled false \
               --v3-signing-enabled true \
               "$APK"
           else
