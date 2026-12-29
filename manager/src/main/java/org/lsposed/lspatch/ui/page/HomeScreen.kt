@@ -6,8 +6,6 @@ import androidx.compose.material.icons.rounded.Reorder
 import androidx.compose.foundation.layout.navigationBarsPadding
 import org.lsposed.lspatch.signing.KeyRotationConfig
 import org.lsposed.lspatch.ui.component.KeyRotationSheet
-import org.lsposed.lspatch.ui.component.settings.KeystoreSetting
-import org.lsposed.lspatch.ui.component.settings.KeystoreSheet
 import org.lsposed.lspatch.ui.component.rememberAppIcons
 import org.matrix.vector.ui.show
 import org.matrix.vector.ui.SnackbarTone
@@ -209,7 +207,6 @@ fun HomeScreen(navigator: Navigator) {
     }
 
     var showAppearance by remember { mutableStateOf(false) }
-    var showKeystore by remember { mutableStateOf(false) }
     var showKeyRotation by remember { mutableStateOf(false) }
     var showLanguage by remember { mutableStateOf(false) }
     val ambienceKey by LSPSettings.headerAmbience.collectAsStateWithLifecycle()
@@ -726,22 +723,20 @@ fun HomeScreen(navigator: Navigator) {
             extra = {
                 val krConfig = remember(context) { KeyRotationConfig.getInstance(context) }
                 val krEnabled by krConfig.enabled.collectAsStateWithLifecycle()
-                KeystoreSetting(onOpen = {
-                    showAppearance = false
-                    showKeystore = true
-                })
+                val krChain by krConfig.chain.collectAsStateWithLifecycle()
                 SheetAction(
-                    title = "Global signing key",
+                    title = "Signing key",
                     icon = Icons.Rounded.Key,
                     onClick = {
                         showAppearance = false
                         showKeyRotation = true
                     },
                     subtitle = if (krEnabled && krConfig.hasPrimary()) {
-                        "Active · ${krConfig.primaryName.ifBlank { "Custom key" }}" +
-                            (if (krConfig.hasLineage()) " · v3 lineage" else "")
+                        val name = krConfig.primaryName.ifBlank { "Custom key" }
+                        if (krConfig.hasLineage()) "$name · rotated (${krChain.size + 1} keys)"
+                        else name
                     } else {
-                        "BKS/JKS/P12 global key & uncapped v3 rotation."
+                        "Built-in default key · tap to change or rotate."
                     },
                 )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -771,9 +766,6 @@ fun HomeScreen(navigator: Navigator) {
                 Spacer(Modifier.height(24.dp).navigationBarsPadding())
             },
         )
-    }
-    if (showKeystore) {
-        KeystoreSheet(onDismiss = { showKeystore = false })
     }
     if (showKeyRotation) {
         KeyRotationSheet(onDismiss = { showKeyRotation = false })

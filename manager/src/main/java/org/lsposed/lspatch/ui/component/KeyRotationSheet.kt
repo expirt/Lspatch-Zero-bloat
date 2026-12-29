@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,7 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,13 +47,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.lsposed.lspatch.config.MyKeyStore
 import org.lsposed.lspatch.signing.KeyRotationConfig
+import org.lsposed.lspatch.signing.KeyRotationEngine
 
 /**
- * Global signing key & uncapped APK v3 key-rotation configuration sheet.
+ * Single unified global signing key & optional uncapped key-rotation sheet.
  *
- * When enabled, the configured key (+ optional v3 lineage chain) becomes the global
- * default signing key for every app patched, retargeted, or unpatched in LSPatch.
+ * Flow:
+ * 1. (Optional) Add old key(s) in order (#1 -> #2 -> ...) if rotating from older key(s).
+ * 2. Pick the final (new) signing key.
+ * 3. Tap "Save & Apply" — automatically generates the v3 lineage when old keys are present,
+ *    or sets the final key directly otherwise. Applies globally to every next patch/update/unpatch.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,15 +69,19 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
 
     val enabled by config.enabled.collectAsStateWithLifecycle()
     val summary by config.summary.collectAsStateWithLifecycle()
-    val chain by config.chain.collectAsStateWithLifecycle()
+    val oldKeys by config.chain.collectAsStateWithLifecycle()
 
-    var primaryName by remember { mutableStateOf(config.primaryName) }
-    var primaryAlias by remember { mutableStateOf(config.primaryAlias) }
-    var primaryPass by remember { mutableStateOf(config.primaryPass) }
-    var primaryFormat by remember { mutableStateOf(config.primaryFormat) }
+    var useCustom by remember { mutableStateOf(enabled) }
 
-    var chainAlias by remember { mutableStateOf("") }
-    var chainPass by remember { mutableStateOf("") }
+    // Step 1: optional old keys
+    var oldAliasInput by remember { mutableStateOf("") }
+    var oldPassInput by remember { mutableStateOf("") }
+
+    // Step 2: final signing key
+    var finalName by remember { mutableStateOf(config.primaryName) }
+    var finalAlias by remember { mutableStateOf(config.primaryAlias) }
+    var finalPass by remember { mutableStateOf(config.primaryPass) }
+    var finalFormat by remember { mutableStateOf(config.primaryFormat) }
 
     var statusText by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -86,7 +95,7 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
     fun readBytes(uri: Uri): ByteArray? =
         runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
 
-    val primaryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val oldKeyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             busy = true
             scope.launch {
@@ -94,11 +103,10 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                     runCatching {
                         val bytes = readBytes(uri) ?: error("Failed to read keystore")
                         val name = queryDisplayName(uri)
-                        val signer = config.savePrimaryKeystore(bytes, name, primaryAlias.trim(), primaryPass)
-                        primaryName = name
-                        primaryAlias = signer.alias
-                        primaryFormat = signer.format
-                        "Global key set: $name (${signer.format}, alias=${signer.alias})"
+                        val added = config.addChainKey(bytes, name, oldAliasInput.trim(), oldPassInput)
+                        oldAliasInput = ""
+                        oldPassInput = ""
+                        "Added old key #${oldKeys.size + 1}: ${added.fileName} (${added.format})"
                     }.getOrElse { "Error: ${it.message}" }
                 }
                 statusText = msg
@@ -107,7 +115,7 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
         }
     }
 
-    val chainKeyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val finalKeyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             busy = true
             scope.launch {
@@ -115,10 +123,12 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                     runCatching {
                         val bytes = readBytes(uri) ?: error("Failed to read keystore")
                         val name = queryDisplayName(uri)
-                        val added = config.addChainKey(bytes, name, chainAlias.trim(), chainPass)
-                        chainAlias = ""
-                        chainPass = ""
-                        "Added to chain: ${added.fileName} (${added.format}, alias=${added.alias})"
+                        val signer = config.savePrimaryKeystore(bytes, name, finalAlias.trim(), finalPass)
+                        finalName = name
+                        finalAlias = signer.alias
+                        finalFormat = signer.format
+                        useCustom = true
+                        "Final key ready: $name (${signer.format}, alias=${signer.alias})"
                     }.getOrElse { "Error: ${it.message}" }
                 }
                 statusText = msg
@@ -132,9 +142,9 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
             val bytes = readBytes(uri)
             if (bytes != null && bytes.isNotEmpty()) {
                 config.saveLineage(bytes)
-                statusText = "Imported lineage (${bytes.size} bytes)."
+                statusText = "Imported .lineage (${bytes.size} bytes)."
             } else {
-                statusText = "Failed to read lineage file."
+                statusText = "Failed to read .lineage file."
             }
         }
     }
@@ -150,12 +160,12 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Global Signing Key & Rotation",
+                text = "Signing key",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "Applies globally to every patch, update, and unpatch. Supports BKS (v1/v2), JKS, PKCS12 (.p12/.pfx), and .keystore.",
+                text = "Applies globally to every next patch, update, and unpatch. Supports BKS, JKS, PKCS12 (.p12/.pfx), and .keystore.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -165,195 +175,234 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Use as global signing key", style = MaterialTheme.typography.bodyLarge)
+                Text("Use custom signing key", style = MaterialTheme.typography.bodyLarge)
                 Switch(
-                    checked = enabled,
-                    onCheckedChange = { config.setEnabled(it) },
+                    checked = useCustom,
+                    onCheckedChange = {
+                        useCustom = it
+                        if (!it) {
+                            config.setEnabled(false)
+                            statusText = "Using built-in default keystore."
+                        }
+                    },
                 )
             }
 
-            HorizontalDivider()
+            if (useCustom) {
+                HorizontalDivider()
 
-            Text("Active Global Keystore", style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = if (primaryName.isNotBlank()) {
-                    "$primaryName" + (if (primaryFormat.isNotBlank()) " · $primaryFormat" else "")
-                } else {
-                    "Built-in default keystore"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(
-                value = primaryAlias,
-                onValueChange = {
-                    primaryAlias = it
-                    config.primaryAlias = it.trim()
-                },
-                label = { Text("Alias (optional — auto-detects if blank)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = primaryPass,
-                onValueChange = {
-                    primaryPass = it
-                    config.primaryPass = it
-                },
-                label = { Text("Password") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    enabled = !busy,
-                    onClick = { primaryPicker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Pick Keystore") }
-                OutlinedButton(
-                    enabled = !busy && (config.hasPrimary() || config.hasLineage() || chain.isNotEmpty()),
-                    onClick = {
-                        config.resetToBuiltIn()
-                        primaryName = ""
-                        primaryAlias = ""
-                        primaryPass = ""
-                        primaryFormat = ""
-                        statusText = "Reset to built-in default keystore."
-                    },
-                ) { Text("Reset") }
-            }
-
-            HorizontalDivider()
-
-            Text(
-                text = "Uncapped Key Rotation Chain (${chain.size} keys)",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = "Add unlimited keys (#1 → #2 → #3 → … → #N) to build or extend a v3 signing lineage.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(
-                value = chainAlias,
-                onValueChange = { chainAlias = it },
-                label = { Text("Next key alias (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = chainPass,
-                onValueChange = { chainPass = it },
-                label = { Text("Next key password") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedButton(
-                enabled = !busy,
-                onClick = { chainKeyPicker.launch(arrayOf("*/*")) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
-                Text("  Add Key to Rotation Chain")
-            }
-
-            chain.forEachIndexed { idx, item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "#${idx + 1} · ${item.fileName} (${item.format} · ${item.alias})",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            text = item.sha1,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { config.removeChainKey(item.id) }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove key")
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    enabled = chain.size >= 2 && !busy,
-                    onClick = {
-                        busy = true
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val desc = config.buildUncappedLineageFromChain()
-                                    primaryName = config.primaryName
-                                    primaryAlias = config.primaryAlias
-                                    primaryPass = config.primaryPass
-                                    primaryFormat = config.primaryFormat
-                                    config.setEnabled(true)
-                                    "Built uncapped lineage (${chain.size} keys) & activated globally:\n$desc"
-                                }.getOrElse { "Error: ${it.message}" }
-                            }
-                            statusText = res
-                            busy = false
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Build Lineage") }
-
-                OutlinedButton(
-                    enabled = config.hasLineage() && config.hasPrimary() && chain.isNotEmpty() && !busy,
-                    onClick = {
-                        busy = true
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val desc = config.extendExistingLineageWithChain()
-                                    primaryName = config.primaryName
-                                    primaryAlias = config.primaryAlias
-                                    primaryPass = config.primaryPass
-                                    primaryFormat = config.primaryFormat
-                                    "Extended lineage:\n$desc"
-                                }.getOrElse { "Error: ${it.message}" }
-                            }
-                            statusText = res
-                            busy = false
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Extend") }
-            }
-
-            OutlinedButton(
-                enabled = !busy,
-                onClick = { lineagePicker.launch(arrayOf("*/*")) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Import Existing .lineage") }
-
-            if (summary.isNotBlank()) {
+                // STEP 1: Old keys (optional)
                 Text(
-                    text = summary,
+                    text = "1. Old key(s) — optional",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Add old key(s) first in order (#1 → #2 → …) if you want key rotation. Skip this if you only have one key.",
                     style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = {
-                    config.clearLineage()
-                    statusText = "Cleared active signing lineage."
-                }) { Text("Clear lineage") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = oldAliasInput,
+                        onValueChange = { oldAliasInput = it },
+                        label = { Text("Alias (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = oldPassInput,
+                        onValueChange = { oldPassInput = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = { oldKeyPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Text("  Add old key")
+                }
+
+                oldKeys.forEachIndexed { idx, item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Old #${idx + 1} · ${item.fileName} (${item.format} · ${item.alias})",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = item.sha1,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { config.removeChainKey(item.id) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove old key")
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // STEP 2: Final signing key
+                Text(
+                    text = "2. Final signing key",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (finalName.isNotBlank()) {
+                        "$finalName" + (if (finalFormat.isNotBlank()) " · $finalFormat" else "")
+                    } else {
+                        "No key picked yet"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = finalAlias,
+                        onValueChange = {
+                            finalAlias = it
+                            config.primaryAlias = it.trim()
+                        },
+                        label = { Text("Alias (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = finalPass,
+                        onValueChange = {
+                            finalPass = it
+                            config.primaryPass = it
+                        },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = { finalKeyPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (finalName.isNotBlank()) "Change final key" else "Pick final key")
+                }
+
+                HorizontalDivider()
+
+                // SAVE & APPLY
+                Button(
+                    enabled = config.hasPrimary() && !busy,
+                    onClick = {
+                        busy = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    // Re-validate final key with current alias/password fields
+                                    val finalBytes = config.primaryKeystoreFile.readBytes()
+                                    val finalSigner = KeyRotationEngine.loadSigner(
+                                        finalBytes, "", finalPass, finalAlias.trim(), finalPass
+                                    )
+                                    config.primaryAlias = finalSigner.alias
+                                    config.primaryPass = finalPass
+                                    config.primaryFormat = finalSigner.format
+
+                                    if (oldKeys.isNotEmpty()) {
+                                        // Build uncapped rotation lineage: old #1 -> old #2 -> ... -> final
+                                        val signers = mutableListOf<KeyRotationEngine.LoadedSigner>()
+                                        for (item in oldKeys) {
+                                            val f = config.chainFile(item.id)
+                                            require(f.exists()) { "Missing old key file: ${item.fileName}" }
+                                            signers.add(
+                                                KeyRotationEngine.loadSigner(
+                                                    f.readBytes(), item.format, item.password, item.alias, item.password
+                                                )
+                                            )
+                                        }
+                                        signers.add(finalSigner)
+                                        KeyRotationEngine.createLineageChain(signers, config.lineageFile)
+
+                                        // Keep oldest signer for v1+v2 alongside v3 lineage
+                                        val first = oldKeys.first()
+                                        config.oldKeystoreFile.writeBytes(config.chainFile(first.id).readBytes())
+                                        config.oldName = first.fileName
+                                        config.oldAlias = first.alias
+                                        config.oldPass = first.password
+
+                                        val desc = KeyRotationEngine.describeLineage(config.lineageFile.readBytes())
+                                        config.updateSummary(desc)
+                                        config.setEnabled(true)
+                                        "✓ Saved & active globally (${signers.size}-key v3 rotation)\n$desc"
+                                    } else {
+                                        // Single custom global signing key (no rotation)
+                                        config.clearOldKeystore()
+                                        config.clearLineage()
+                                        config.setEnabled(true)
+                                        "✓ Saved & active globally: ${config.primaryName} (${finalSigner.format}, alias=${finalSigner.alias})"
+                                    }
+                                }.getOrElse { "Error: ${it.message}" }
+                            }
+                            statusText = result
+                            busy = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (oldKeys.isNotEmpty()) "Generate Lineage & Save" else "Save & Apply")
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    TextButton(
+                        enabled = !busy,
+                        onClick = { lineagePicker.launch(arrayOf("*/*")) },
+                    ) { Text("Import .lineage") }
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            scope.launch {
+                                config.resetToBuiltIn()
+                                MyKeyStore.reset()
+                                useCustom = false
+                                finalName = ""
+                                finalAlias = ""
+                                finalPass = ""
+                                finalFormat = ""
+                                statusText = "Reset to built-in default keystore."
+                            }
+                        },
+                    ) { Text("Reset to built-in") }
+                }
+
+                if (summary.isNotBlank()) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             if (statusText.isNotBlank()) {
@@ -364,7 +413,7 @@ fun KeyRotationSheet(onDismiss: () -> Unit) {
                 )
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
