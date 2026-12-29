@@ -373,7 +373,7 @@ public final class RepatchVerifier {
         logger.i("Verification summary (" + overall + ", total=" + totalMs + "ms):");
         for (String v : verdicts) {
             if (v.startsWith("[FAIL]")) logger.e("  " + v);
-            else if (v.startsWith("[WARN]")) logger.w("  " + v);
+            else if (v.startsWith("[WARN]")) logger.e("  " + v);
             else logger.i("  " + v);
         }
         logger.i("====================================================");
