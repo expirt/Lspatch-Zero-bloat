@@ -233,7 +233,7 @@ public final class ApkPatcher {
                     originalSignature,
                     index,
                     total);
-            injectLoader(srcZFile, dstZFile, index, total);
+            String injectedDexName = injectLoader(srcZFile, dstZFile, index, total);
             if (!spec.useManager()) {
                 addLoaderPayload(dstZFile);
                 embedModules(dstZFile, index, total);
@@ -261,6 +261,9 @@ public final class ApkPatcher {
             if (spec.manifestOverrides().appIconPath != null) {
                 replaceAppIcon(srcZFile, dstZFile, spec.manifestOverrides().appIconPath);
             }
+
+            writePatchLedger(srcZFile, dstZFile, manifest.packageName, manifest.appComponentFactory,
+                    originalSignature, injectedDexName);
 
             dstZFile.realign();
 
@@ -355,18 +358,28 @@ public final class ApkPatcher {
                             logger.d("Failed to read config.json during unpatch: " + t.getMessage());
                         }
                     }
+                    PatchLedger prevLedger = readPatchLedger(srcZFile);
                     try (InputStream manIn = srcZFile.get(ANDROID_MANIFEST_XML).open();
                             InputStream manOut = new ByteArrayInputStream(
-                                    unpatchManifestFile(manIn, manifest.packageName, origFactory))) {
+                                    unpatchManifestFile(manIn, manifest.packageName,
+                                            prevLedger != null && prevLedger.originalAppComponentFactory != null
+                                                    ? prevLedger.originalAppComponentFactory
+                                                    : origFactory,
+                                            prevLedger))) {
                         dstZFile.add(ANDROID_MANIFEST_XML, manOut);
                     }
                 }
 
+                final PatchLedger prevLedgerForCopy = readPatchLedger(srcZFile);
                 logger.i("Copying clean entries from " + srcApk.getName() + "...");
                 dstZFile.mergeFrom(srcZFile, name -> {
                     if (dstZFile.get(name) != null) return true;
                     if (isSignatureEntry(name)) return true;
                     if (name.startsWith("assets/lspatch/") || name.equals(ORIGINAL_APK_ASSET_PATH)) return true;
+                    if (prevLedgerForCopy != null && prevLedgerForCopy.addedDexEntries != null
+                            && prevLedgerForCopy.addedDexEntries.contains(name)) {
+                        return true;
+                    }
                     if (isDexEntry(name)) {
                         StoredEntry entry = srcZFile.get(name);
                         return entry != null && isMetaloaderDex(entry);
@@ -382,8 +395,87 @@ public final class ApkPatcher {
         return outputs;
     }
 
+    private static final String PATCH_LEDGER_ASSET_PATH = "assets/lspatch/patch_ledger.json";
+
+    private static final class PatchLedger {
+        String originalSignature;
+        String originalAppComponentFactory;
+        List<String> addedPermissions = new ArrayList<>();
+        List<String> addedMetaData = new ArrayList<>();
+        List<String> addedComponents = new ArrayList<>();
+        List<String> addedDexEntries = new ArrayList<>();
+        boolean microGApplied;
+    }
+
+    private static PatchLedger readPatchLedger(ZFile zFile) {
+        StoredEntry entry = zFile.get(PATCH_LEDGER_ASSET_PATH);
+        if (entry == null) return null;
+        try (InputStream is = entry.open();
+             InputStreamReader reader = new InputStreamReader(is, StandardCharsets.UTF_8)) {
+            return new Gson().fromJson(reader, PatchLedger.class);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void writePatchLedger(
+            ZFile srcZFile,
+            ZFile dstZFile,
+            String packageName,
+            String manifestAppComponentFactory,
+            String originalSignature,
+            String injectedDexName) {
+        try {
+            PatchLedger prev = readPatchLedger(srcZFile);
+            PatchLedger ledger = new PatchLedger();
+            ledger.originalSignature = (originalSignature != null && !originalSignature.isEmpty())
+                    ? originalSignature
+                    : (prev != null ? prev.originalSignature : null);
+            String origFactory = manifestAppComponentFactory;
+            if (prev != null && prev.originalAppComponentFactory != null
+                    && !PROXY_APP_COMPONENT_FACTORY.equals(prev.originalAppComponentFactory)) {
+                origFactory = prev.originalAppComponentFactory;
+            } else if (PROXY_APP_COMPONENT_FACTORY.equals(origFactory)) {
+                origFactory = null;
+            }
+            ledger.originalAppComponentFactory = origFactory;
+            ledger.addedPermissions.addAll(spec.manifestOverrides().addedPermissions);
+            ledger.addedMetaData.add("lspatch");
+            if (spec.manifestOverrides().declareFakeSignature) {
+                ledger.addedMetaData.add("fake-signature");
+            }
+            if (spec.manifestOverrides().injectDocumentsProvider) {
+                ledger.addedComponents.add("org.lsposed.lspatch.loader.LSPatchDocumentsProvider");
+            }
+            if (spec.manifestOverrides().embeddedBackupPath != null
+                    && !spec.manifestOverrides().embeddedBackupPath.isEmpty()) {
+                ledger.addedComponents.add("org.lsposed.lspatch.loader.LSPatchBackupProvider");
+                ledger.addedComponents.add("org.lsposed.lspatch.loader.SelfSlimActivity");
+            }
+            if (spec.manifestOverrides().accessibilityDummy) {
+                ledger.addedComponents.add(Constants.DUMMY_ACCESSIBILITY_SERVICE_CLASS);
+            }
+            if (spec.manifestOverrides().notificationListenerDummy) {
+                ledger.addedComponents.add(Constants.DUMMY_NOTIFICATION_LISTENER_SERVICE_CLASS);
+            }
+            if (injectedDexName != null && !injectedDexName.isEmpty()) {
+                ledger.addedDexEntries.add(injectedDexName);
+            }
+            ledger.microGApplied = spec.manifestOverrides().useMicroG;
+            byte[] bytes = new Gson().toJson(ledger).getBytes(StandardCharsets.UTF_8);
+            try (InputStream is = new ByteArrayInputStream(bytes)) {
+                dstZFile.add(PATCH_LEDGER_ASSET_PATH, is);
+            }
+        } catch (Throwable t) {
+            logger.d("Failed to write patch_ledger.json: " + t.getMessage());
+        }
+    }
+
     private static byte[] unpatchManifestFile(
-            InputStream is, String packageName, String originalAppComponentFactory) throws IOException {
+            InputStream is,
+            String packageName,
+            String originalAppComponentFactory,
+            PatchLedger ledger) throws IOException {
         ByteArrayOutputStream rawOut = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;
@@ -402,18 +494,29 @@ public final class ApkPatcher {
 
         for (Axml.Node root : axml.firsts) {
             if (!"manifest".equals(root.name)) continue;
+            // Disarm previously injected <uses-permission> recorded in patch_ledger.json
+            if (ledger != null && ledger.addedPermissions != null && !ledger.addedPermissions.isEmpty()) {
+                root.children.removeIf(node ->
+                        "uses-permission".equals(node.name)
+                                && ledger.addedPermissions.contains(findAttrString(node, "name")));
+            }
             for (Axml.Node child : root.children) {
                 if (!"application".equals(child.name)) continue;
                 if (hasOrigFactory) {
+                    boolean updated = false;
                     for (Axml.Node.Attr attr : child.attrs) {
                         if ("appComponentFactory".equals(attr.name)) {
                             attr.value = originalAppComponentFactory;
+                            updated = true;
                         }
+                    }
+                    if (!updated) {
+                        child.attrs.removeIf(attr -> "appComponentFactory".equals(attr.name));
                     }
                 } else {
                     child.attrs.removeIf(attr -> "appComponentFactory".equals(attr.name));
                 }
-                child.children.removeIf(node -> isLspatchInjectedNode(node, backupAuthority));
+                child.children.removeIf(node -> isLspatchInjectedNode(node, backupAuthority, ledger));
             }
         }
 
@@ -422,24 +525,36 @@ public final class ApkPatcher {
         return writer.toByteArray();
     }
 
-    private static boolean isLspatchInjectedNode(Axml.Node node, String backupAuthority) {
+    private static boolean isLspatchInjectedNode(Axml.Node node, String backupAuthority, PatchLedger ledger) {
+        String name = findAttrString(node, "name");
+        if (ledger != null && name != null) {
+            if ("meta-data".equals(node.name)
+                    && ledger.addedMetaData != null && ledger.addedMetaData.contains(name)) {
+                return true;
+            }
+            if (ledger.addedComponents != null && ledger.addedComponents.contains(name)
+                    && ("provider".equals(node.name)
+                        || "service".equals(node.name)
+                        || "activity".equals(node.name)
+                        || "receiver".equals(node.name))) {
+                return true;
+            }
+        }
         if ("meta-data".equals(node.name)) {
-            return "lspatch".equals(findAttrString(node, "name"));
+            return "lspatch".equals(name) || "fake-signature".equals(name);
         }
         if ("provider".equals(node.name)) {
-            String name = findAttrString(node, "name");
             String auth = findAttrString(node, "authorities");
             return "org.lsposed.lspatch.loader.LSPatchBackupProvider".equals(name)
                     || "org.lsposed.lspatch.loader.LSPatchDocumentsProvider".equals(name)
                     || (backupAuthority != null && backupAuthority.equals(auth));
         }
         if ("service".equals(node.name)) {
-            String sName = findAttrString(node, "name");
-            return Constants.DUMMY_ACCESSIBILITY_SERVICE_CLASS.equals(sName)
-                    || Constants.DUMMY_NOTIFICATION_LISTENER_SERVICE_CLASS.equals(sName);
+            return Constants.DUMMY_ACCESSIBILITY_SERVICE_CLASS.equals(name)
+                    || Constants.DUMMY_NOTIFICATION_LISTENER_SERVICE_CLASS.equals(name);
         }
         if ("activity".equals(node.name)) {
-            return "org.lsposed.lspatch.loader.SelfSlimActivity".equals(findAttrString(node, "name"));
+            return "org.lsposed.lspatch.loader.SelfSlimActivity".equals(name);
         }
         return false;
     }
@@ -556,8 +671,31 @@ public final class ApkPatcher {
         logger.i("Patching apk...");
         String metadata = Base64.getEncoder().encodeToString(configBytes);
         StoredEntry manifestEntry = Objects.requireNonNull(srcZFile.get(ANDROID_MANIFEST_XML));
+        byte[] sourceManifestBytes;
+        PatchLedger prevLedger = readPatchLedger(srcZFile);
+        boolean wasAlreadyPatched = prevLedger != null || srcZFile.get(CONFIG_ASSET_PATH) != null;
+        if (wasAlreadyPatched) {
+            logger.i("Disarming previous LSPatch injections from manifest before repatching...");
+            String prevOrigFactory = prevLedger != null ? prevLedger.originalAppComponentFactory : null;
+            if (prevOrigFactory == null && srcZFile.get(CONFIG_ASSET_PATH) != null) {
+                try (InputStream cfgIn = srcZFile.get(CONFIG_ASSET_PATH).open();
+                     InputStreamReader reader = new InputStreamReader(cfgIn, StandardCharsets.UTF_8)) {
+                    PatchConfig prevCfg = new Gson().fromJson(reader, PatchConfig.class);
+                    if (prevCfg != null) prevOrigFactory = prevCfg.appComponentFactory;
+                } catch (Throwable ignored) {}
+            }
+            sourceManifestBytes = unpatchManifestFile(manifestEntry.open(), packageName, prevOrigFactory, prevLedger);
+        } else {
+            ByteArrayOutputStream raw = new ByteArrayOutputStream();
+            try (InputStream in = manifestEntry.open()) {
+                byte[] b = new byte[8192];
+                int r;
+                while ((r = in.read(b)) > 0) raw.write(b, 0, r);
+            }
+            sourceManifestBytes = raw.toByteArray();
+        }
         try (InputStream is = new ByteArrayInputStream(
-                modifyManifestFile(manifestEntry.open(), metadata, packageName, minSdkVersion, originalSignature))) {
+                modifyManifestFile(new ByteArrayInputStream(sourceManifestBytes), metadata, packageName, minSdkVersion, originalSignature))) {
             dstZFile.add(ANDROID_MANIFEST_XML, is);
         } catch (IOException e) {
             throw new PatchException("Error when modifying manifest", e);
@@ -574,16 +712,18 @@ public final class ApkPatcher {
     /**
      * Adds the metaloader dex as the companion dex after the last dex file.
      */
-    private void injectLoader(ZFile srcZFile, ZFile dstZFile, int index, int total) throws IOException {
+    private String injectLoader(ZFile srcZFile, ZFile dstZFile, int index, int total) throws IOException {
         logger.stage(Logger.Stage.INJECTING, index, total);
         logger.i("Adding metaloader dex...");
+        PatchLedger prevLedger = readPatchLedger(srcZFile);
         try (InputStream is = getClass().getClassLoader().getResourceAsStream(Constants.META_LOADER_DEX_ASSET_PATH)) {
             if (is == null) throw new PatchException("The metaloader dex is missing from this build");
             int maxDex = 0;
             for (StoredEntry entry : srcZFile.entries()) {
                 String name = entry.getCentralDirectoryHeader().getName();
                 if (isDexEntry(name)) {
-                    if (isMetaloaderDex(entry)) {
+                    if ((prevLedger != null && prevLedger.addedDexEntries != null && prevLedger.addedDexEntries.contains(name))
+                            || isMetaloaderDex(entry)) {
                         logger.i("Found previously injected metaloader dex (" + name + "), skipping");
                         continue;
                     }
@@ -601,6 +741,7 @@ public final class ApkPatcher {
             int stubDexIndex = maxDex + 1;
             String stubDexName = stubDexIndex == 1 ? "classes.dex" : "classes" + stubDexIndex + ".dex";
             dstZFile.add(stubDexName, is);
+            return stubDexName;
         } catch (PatchException e) {
             throw e;
         } catch (IOException e) {
@@ -784,12 +925,15 @@ public final class ApkPatcher {
     private void copyRemainingEntries(ZFile srcZFile, ZFile dstZFile) throws IOException {
         logger.d("Merging remaining entries from original apk...");
         List<String> keepAbis = spec.manifestOverrides().keepAbis;
+        PatchLedger prevLedgerForCopy = readPatchLedger(srcZFile);
         dstZFile.mergeFrom(srcZFile, name -> {
             if (dstZFile.get(name) != null
                     || isSignatureEntry(name)
                     || name.equals(ANDROID_MANIFEST_XML)
                     || name.equals(ORIGINAL_APK_ASSET_PATH)
                     || name.startsWith("assets/lspatch/")
+                    || (prevLedgerForCopy != null && prevLedgerForCopy.addedDexEntries != null
+                            && prevLedgerForCopy.addedDexEntries.contains(name))
                     || (isDexEntry(name) && isMetaloaderDex(srcZFile.get(name)))) {
                 return true;
             }
