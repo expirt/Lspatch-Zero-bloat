@@ -181,18 +181,22 @@ jobs:
         fi
         python3 .github/scripts/align_so_16k.py --verify "$APK"
 
-    - name: Publish raw APK to rolling release (no zip)
+    - name: Publish raw APK as pre-release (stacked, no zip)
       if: github.event_name != 'pull_request'
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         APK=$(ls out/release/manager-*-release.apk | head -n 1)
+        TAG="ci-${{ env.commit }}"
         RAW_NAME="lspatch-${{ env.commit }}-release.apk"
         cp "$APK" "$RAW_NAME"
-        gh release delete ci-latest --yes --cleanup-tag || true
-        gh release create ci-latest "$RAW_NAME" \
-          --title "CI Build (${{ env.commit }})" \
-          --notes "Direct raw APK download for commit ${{ github.sha }} (no zip wrapper)." \
-          --prerelease \
-          --target "${{ github.sha }}"
+        if gh release view "$TAG" >/dev/null 2>&1; then
+          gh release upload "$TAG" "$RAW_NAME" --clobber
+        else
+          gh release create "$TAG" "$RAW_NAME" \
+            --title "CI Build (${{ env.commit }})" \
+            --notes "Direct raw APK download for commit ${{ github.sha }} (no zip wrapper)." \
+            --prerelease \
+            --target "${{ github.sha }}"
+        fi
         rm -f "$RAW_NAME"
