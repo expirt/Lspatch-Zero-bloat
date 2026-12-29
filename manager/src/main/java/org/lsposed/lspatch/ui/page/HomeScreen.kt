@@ -3,9 +3,11 @@ package org.lsposed.lspatch.ui.page
 import org.matrix.vector.ui.SheetAction
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Reorder
+import androidx.compose.foundation.layout.navigationBarsPadding
 import org.lsposed.lspatch.signing.KeyRotationConfig
 import org.lsposed.lspatch.ui.component.KeyRotationSheet
 import org.lsposed.lspatch.ui.component.settings.KeystoreSetting
+import org.lsposed.lspatch.ui.component.settings.KeystoreSheet
 import org.lsposed.lspatch.ui.component.rememberAppIcons
 import org.matrix.vector.ui.show
 import org.matrix.vector.ui.SnackbarTone
@@ -207,6 +209,7 @@ fun HomeScreen(navigator: Navigator) {
     }
 
     var showAppearance by remember { mutableStateOf(false) }
+    var showKeystore by remember { mutableStateOf(false) }
     var showKeyRotation by remember { mutableStateOf(false) }
     var showLanguage by remember { mutableStateOf(false) }
     val ambienceKey by LSPSettings.headerAmbience.collectAsStateWithLifecycle()
@@ -721,6 +724,27 @@ fun HomeScreen(navigator: Navigator) {
             LSPSettings,
             onDismiss = { showAppearance = false },
             extra = {
+                val krConfig = remember(context) { KeyRotationConfig.getInstance(context) }
+                val krEnabled by krConfig.enabled.collectAsStateWithLifecycle()
+                KeystoreSetting(onOpen = {
+                    showAppearance = false
+                    showKeystore = true
+                })
+                SheetAction(
+                    title = "Global signing key",
+                    icon = Icons.Rounded.Key,
+                    onClick = {
+                        showAppearance = false
+                        showKeyRotation = true
+                    },
+                    subtitle = if (krEnabled && krConfig.hasPrimary()) {
+                        "Active · ${krConfig.primaryName.ifBlank { "Custom key" }}" +
+                            (if (krConfig.hasLineage()) " · v3 lineage" else "")
+                    } else {
+                        "BKS/JKS/P12 global key & uncapped v3 rotation."
+                    },
+                )
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 ToggleRow(
                     title = stringResource(R.string.appearance_floating_nav),
                     icon = Icons.Rounded.BubbleChart,
@@ -744,25 +768,12 @@ fun HomeScreen(navigator: Navigator) {
                     },
                     subtitle = stringResource(UiR.string.settings_rearrange_panels_summary),
                 )
-                KeystoreSetting()
-                val krConfig = remember(context) { KeyRotationConfig.getInstance(context) }
-                val krEnabled by krConfig.enabled.collectAsStateWithLifecycle()
-                SheetAction(
-                    title = "Global signing key",
-                    icon = Icons.Rounded.Key,
-                    onClick = {
-                        showAppearance = false
-                        showKeyRotation = true
-                    },
-                    subtitle = if (krEnabled && krConfig.hasPrimary()) {
-                        "Active · ${krConfig.primaryName.ifBlank { "Custom key" }}" +
-                            (if (krConfig.hasLineage()) " · v3 lineage" else "")
-                    } else {
-                        "BKS/JKS/P12 global key & uncapped v3 rotation."
-                    },
-                )
+                Spacer(Modifier.height(24.dp).navigationBarsPadding())
             },
         )
+    }
+    if (showKeystore) {
+        KeystoreSheet(onDismiss = { showKeystore = false })
     }
     if (showKeyRotation) {
         KeyRotationSheet(onDismiss = { showKeyRotation = false })

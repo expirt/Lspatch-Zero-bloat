@@ -81,11 +81,13 @@ import java.security.KeyStore
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KeystoreSetting() {
+fun KeystoreSetting(onOpen: (() -> Unit)? = null) {
     var showSheet by remember { mutableStateOf(false) }
 
     ListItem(
-        modifier = Modifier.clickable { showSheet = true },
+        modifier = Modifier.clickable {
+            if (onOpen != null) onOpen() else showSheet = true
+        },
         leadingContent = { Icon(Icons.Outlined.Ballot, contentDescription = null) },
         supportingContent = {
             Text(
@@ -105,14 +107,14 @@ fun KeystoreSetting() {
         colors = sheetRowColors,
     ) { Text(stringResource(R.string.settings_keystore)) }
 
-    if (showSheet) {
+    if (onOpen == null && showSheet) {
         KeystoreSheet(onDismiss = { showSheet = false })
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeystoreSheet(onDismiss: () -> Unit) {
+fun KeystoreSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState()
