@@ -5,6 +5,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Reorder
 import org.lsposed.lspatch.signing.KeyRotationConfig
 import org.lsposed.lspatch.ui.component.KeyRotationSheet
+import org.lsposed.lspatch.ui.component.settings.KeystoreSetting
 import org.lsposed.lspatch.ui.component.rememberAppIcons
 import org.matrix.vector.ui.show
 import org.matrix.vector.ui.SnackbarTone
@@ -743,6 +744,7 @@ fun HomeScreen(navigator: Navigator) {
                     },
                     subtitle = stringResource(UiR.string.settings_rearrange_panels_summary),
                 )
+                KeystoreSetting()
                 val krConfig = remember(context) { KeyRotationConfig.getInstance(context) }
                 val krEnabled by krConfig.enabled.collectAsStateWithLifecycle()
                 SheetAction(

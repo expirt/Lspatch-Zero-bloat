@@ -55,3 +55,9 @@
 }
 -dontwarn com.google.auto.value.AutoValue$Builder
 -dontwarn com.google.auto.value.AutoValue
+
+# Keep BouncyCastle keystore/crypto providers and apksig intact for BKS/JKS/PKCS12 and v3 lineage rotation.
+-keep class org.bouncycastle.jce.provider.** { *; }
+-keep class org.bouncycastle.jcajce.provider.** { *; }
+-keep class com.android.apksig.** { *; }
+-dontwarn org.bouncycastle.**

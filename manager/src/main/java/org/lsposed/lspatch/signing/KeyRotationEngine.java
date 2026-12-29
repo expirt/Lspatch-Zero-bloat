@@ -12,7 +12,7 @@ import java.security.Key;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
-import java.security.Security;
+import java.security.Provider;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
@@ -31,19 +31,23 @@ import java.util.Locale;
  */
 public final class KeyRotationEngine {
 
-    static {
-        try {
-            if (Security.getProvider("BC") != null) {
-                Security.removeProvider("BC");
-            }
-            Security.addProvider(new BouncyCastleProvider());
-        } catch (Throwable ignored) {}
-    }
+    private static volatile Provider sFallbackBc;
 
     private KeyRotationEngine() {}
 
     public static void ensureBc() {
-        // triggers static initializer
+        // Keep Android's built-in BC provider untouched; use an explicit fallback instance only.
+    }
+
+    private static Provider getFallbackBc() {
+        Provider p = sFallbackBc;
+        if (p == null) {
+            try {
+                p = new BouncyCastleProvider();
+                sFallbackBc = p;
+            } catch (Throwable ignored) {}
+        }
+        return p;
     }
 
     public static final class LoadedSigner {
@@ -88,27 +92,32 @@ public final class KeyRotationEngine {
     }
 
     public static KeyStore loadKeyStore(byte[] bytes, String format, String storePass) throws Exception {
-        ensureBc();
         String[] tryTypes = format == null || format.isEmpty()
-                ? new String[]{"PKCS12", "BKS", "JKS"}
-                : new String[]{format.toUpperCase(Locale.US), "PKCS12", "BKS", "JKS"};
+                ? new String[]{"BKS", "PKCS12", "JKS"}
+                : new String[]{format.toUpperCase(Locale.US), "BKS", "PKCS12", "JKS"};
         Exception lastErr = null;
+        char[] passChars = storePass.toCharArray();
+        // 1. Platform providers first (native Android BC for BKS & Conscrypt for PKCS12)
         for (String type : tryTypes) {
             try {
-                KeyStore ks;
-                if ("BKS".equals(type) || "JKS".equals(type)) {
-                    try {
-                        ks = KeyStore.getInstance(type, "BC");
-                    } catch (Throwable t) {
-                        ks = KeyStore.getInstance(type);
-                    }
-                } else {
-                    ks = KeyStore.getInstance(type);
-                }
-                ks.load(new ByteArrayInputStream(bytes), storePass.toCharArray());
+                KeyStore ks = KeyStore.getInstance(type);
+                ks.load(new ByteArrayInputStream(bytes), passChars);
                 return ks;
             } catch (Exception e) {
                 lastErr = e;
+            }
+        }
+        // 2. Fallback to bundled BouncyCastleProvider instance
+        Provider bc = getFallbackBc();
+        if (bc != null) {
+            for (String type : tryTypes) {
+                try {
+                    KeyStore ks = KeyStore.getInstance(type, bc);
+                    ks.load(new ByteArrayInputStream(bytes), passChars);
+                    return ks;
+                } catch (Exception e) {
+                    lastErr = e;
+                }
             }
         }
         throw lastErr != null ? lastErr : new Exception("Unable to open keystore");

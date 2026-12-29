@@ -62,7 +62,15 @@ object PatchReport {
         add("Docs provider ${request.injectDocumentsProvider}")
         add("GMS target   ${request.gmsReplacementPackage ?: "none"}")
         add("Fake sig     ${request.declareFakeSignature}")
-        add("Keystore     ${if (MyKeyStore.useDefault) "built-in" else "custom (${MyKeyStore.file.name})"}")
+        val kr = org.lsposed.lspatch.signing.KeyRotationConfig.getInstance(org.lsposed.lspatch.lspApp)
+        val ksDesc = when {
+            kr.hasActiveGlobalKey() ->
+                "global (${kr.primaryName.ifBlank { "custom" }}" +
+                    (if (kr.hasLineage()) ", v3 lineage" else "") + ")"
+            !MyKeyStore.useDefault -> "custom (${MyKeyStore.file.name})"
+            else -> "built-in"
+        }
+        add("Keystore     $ksDesc")
         add("Verbose      ${Configs.detailPatchLogs}")
         add("")
         add("-- Input apks (${request.target.apkPaths.size}) --")

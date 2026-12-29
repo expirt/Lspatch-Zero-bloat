@@ -148,7 +148,6 @@ import org.lsposed.lspatch.ui.component.PatchStepList
 import org.lsposed.lspatch.ui.component.rememberExportApk
 import org.lsposed.lspatch.ui.component.settings.AbiStripperSetting
 import org.lsposed.lspatch.ui.component.settings.GmsSetting
-import org.lsposed.lspatch.ui.component.settings.KeystoreSetting
 import org.lsposed.lspatch.ui.component.settings.StorageRedirectSetting
 import org.lsposed.lspatch.ui.navigation.BuiltInFilePicker
 import org.lsposed.lspatch.ui.navigation.FileSelection
@@ -1104,7 +1103,6 @@ private fun ConfigureBody(
                     onRemove = onRemovePermission,
                 )
                 GroupDivider()
-                KeystoreSetting()
                 ToggleRow(
                     title = stringResource(R.string.settings_detail_patch_logs),
                     icon = Icons.AutoMirrored.Rounded.Notes,

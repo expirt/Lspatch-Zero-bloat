@@ -9,7 +9,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.KeyStore;
-import java.security.Security;
+import java.security.Provider;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -19,17 +19,21 @@ import java.util.Locale;
  * The key a patched apk is signed with.
  *
  * Supports all common Android keystore formats ({@code BKS} v1/v2, {@code PKCS12}, {@code JKS},
- * and platform default) with automatic format detection via BouncyCastle.
+ * and platform default) without ever removing the platform {@code BC} provider.
  */
 public final class KeystoreSpec {
 
-    static {
-        try {
-            if (Security.getProvider("BC") != null) {
-                Security.removeProvider("BC");
-            }
-            Security.addProvider(new BouncyCastleProvider());
-        } catch (Throwable ignored) {}
+    private static volatile Provider sFallbackBc;
+
+    private static Provider getFallbackBc() {
+        Provider p = sFallbackBc;
+        if (p == null) {
+            try {
+                p = new BouncyCastleProvider();
+                sFallbackBc = p;
+            } catch (Throwable ignored) {}
+        }
+        return p;
     }
 
     /** Where the bundled keystore lives inside this jar. */
@@ -147,22 +151,27 @@ public final class KeystoreSpec {
         byte[] bytes = readAll(loader);
         char[] passChars = password.toCharArray();
         Exception lastErr = null;
+        // 1. Try platform default provider first (preserves Android's native BC for BKS & Conscrypt for PKCS12)
         for (String type : candidateTypes()) {
             try {
-                KeyStore keyStore;
-                if ("BKS".equalsIgnoreCase(type) || "JKS".equalsIgnoreCase(type)) {
-                    try {
-                        keyStore = KeyStore.getInstance(type, "BC");
-                    } catch (Throwable ignored) {
-                        keyStore = KeyStore.getInstance(type);
-                    }
-                } else {
-                    keyStore = KeyStore.getInstance(type);
-                }
+                KeyStore keyStore = KeyStore.getInstance(type);
                 keyStore.load(new ByteArrayInputStream(bytes), passChars);
                 return keyStore;
             } catch (Exception e) {
                 lastErr = e;
+            }
+        }
+        // 2. Fallback to bundled BouncyCastleProvider instance without modifying global Security providers
+        Provider bc = getFallbackBc();
+        if (bc != null) {
+            for (String type : candidateTypes()) {
+                try {
+                    KeyStore keyStore = KeyStore.getInstance(type, bc);
+                    keyStore.load(new ByteArrayInputStream(bytes), passChars);
+                    return keyStore;
+                } catch (Exception e) {
+                    lastErr = e;
+                }
             }
         }
         throw new PatchException(
