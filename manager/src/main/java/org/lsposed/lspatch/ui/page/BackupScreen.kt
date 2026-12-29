@@ -765,8 +765,17 @@ private fun AppBackupsBottomSheet(
             val rules: List<String> = config?.customRules?.mapNotNull { it?.toString() } ?: emptyList()
             val loaded = BackupManager.listBackupScopes(pkg, containerPath, rules)
             scopes = loaded
-            selectedInternal = loaded.internalDirs.toSet()
-            selectedExternal = loaded.externalTargets.map { it.path }.toSet()
+            val savedInternal = BackupManager.getSavedInternalDirs(pkg)
+            val savedExternal = BackupManager.getSavedExternalPaths(pkg)
+            if (savedInternal != null || savedExternal != null) {
+                val loadedInt = loaded.internalDirs.toSet()
+                val loadedExt = loaded.externalTargets.map { it.path }.toSet()
+                selectedInternal = (savedInternal ?: emptyList()).filter { it in loadedInt }.toSet()
+                selectedExternal = (savedExternal ?: emptyList()).filter { it in loadedExt }.toSet()
+            } else {
+                selectedInternal = loaded.internalDirs.toSet()
+                selectedExternal = loaded.externalTargets.map { it.path }.toSet()
+            }
         }
 
         AlertDialog(
