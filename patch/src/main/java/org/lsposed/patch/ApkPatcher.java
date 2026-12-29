@@ -31,6 +31,7 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -156,8 +157,6 @@ public final class ApkPatcher {
             throw new PatchException("The source apk file does not exist: " + srcApkFile);
         }
 
-        // The output is opened read-write and grown in place, so anything already there would be
-        // treated as a partially built apk rather than replaced.
         if (outputFile.exists() && !outputFile.delete()) {
             throw new PatchException("Cannot overwrite " + outputFile);
         }
@@ -166,13 +165,59 @@ public final class ApkPatcher {
         logger.stage(Logger.Stage.READING, index, total);
         logger.i("Parsing original apk...");
 
+        RepatchVerifier.RunAudit audit = new RepatchVerifier.RunAudit();
+        audit.inputApkBytes = srcApkFile.length();
+        audit.sigBypassLevel = spec.sigBypassLevel();
+        audit.useMicroG = spec.manifestOverrides().useMicroG;
+        audit.microGVendor = spec.manifestOverrides().microGVendor;
+        audit.storageRedirectEnabled = spec.manifestOverrides().storageRedirectEnabled;
+        audit.containerPath = spec.manifestOverrides().containerPath;
+        boolean runVerify = false;
+
         try (ZFile dstZFile = ZFile.openReadWrite(outputFile, Z_FILE_OPTIONS);
                 ZFile srcZFile = ZFile.openReadOnly(srcApkFile)) {
 
+            long tStep = System.currentTimeMillis();
             registerSigner(dstZFile, index, total);
+            audit.logStep(logger, "registerSigner", tStep);
 
-            String originalSignature = readOriginalSignature(srcApkFile, srcZFile);
+            // Capture input ledger, dex snapshots, and manifest meta-data nodes before patching
+            tStep = System.currentTimeMillis();
+            StoredEntry inputLedgerEntry = srcZFile.get(PATCH_LEDGER_ASSET_PATH);
+            if (inputLedgerEntry != null) {
+                try (InputStream is = inputLedgerEntry.open()) {
+                    audit.inputLedgerJson = new String(RepatchVerifier.readAllBytes(is), StandardCharsets.UTF_8);
+                } catch (Throwable ignored) {}
+            }
+            audit.isRepatch = inputLedgerEntry != null || srcZFile.get(CONFIG_ASSET_PATH) != null;
+
+            List<String> inputDexNames = new ArrayList<>();
+            for (StoredEntry e : srcZFile.entries()) {
+                String n = e.getCentralDirectoryHeader().getName();
+                if (isDexEntry(n)) inputDexNames.add(n);
+            }
+            Collections.sort(inputDexNames);
+            for (String dn : inputDexNames) {
+                StoredEntry e = srcZFile.get(dn);
+                try (InputStream is = e.open()) {
+                    byte[] bytes = RepatchVerifier.readAllBytes(is);
+                    audit.inputDexEntries.add(new RepatchVerifier.DexSnapshot(
+                            dn, bytes.length, RepatchVerifier.sha256Hex(bytes), RepatchVerifier.isMetaloaderBytes(bytes)));
+                } catch (Throwable ignored) {}
+            }
+            StoredEntry inputManEntry = srcZFile.get(ANDROID_MANIFEST_XML);
+            if (inputManEntry != null) {
+                try (InputStream is = inputManEntry.open()) {
+                    audit.inputMetaDataNodes.addAll(
+                            RepatchVerifier.listLspatchMetaDataNodes(RepatchVerifier.readAllBytes(is)));
+                } catch (Throwable ignored) {}
+            }
+            audit.logStep(logger, "snapshotInput", tStep);
+
+            tStep = System.currentTimeMillis();
+            String originalSignature = readOriginalSignature(srcApkFile, srcZFile, audit);
             ManifestParser.Pair manifest = readManifest(srcZFile);
+            audit.logStep(logger, "readSignatureAndManifest", tStep);
 
             // Only the apk carrying the application element gets the loader; a split that declares
             // no appComponentFactory has nothing to hook, so it is repacked and left otherwise
@@ -184,6 +229,7 @@ public final class ApkPatcher {
                 packSplit(srcZFile, dstZFile, index, total);
                 return;
             }
+            runVerify = true;
 
             PatchConfig config = new PatchConfig(
                     spec.useManager(),
@@ -224,6 +270,7 @@ public final class ApkPatcher {
                     spec.manifestOverrides().features);
             byte[] configBytes = new Gson().toJson(config).getBytes(StandardCharsets.UTF_8);
 
+            long tRewrite = System.currentTimeMillis();
             rewriteManifest(
                     srcZFile,
                     dstZFile,
@@ -232,8 +279,14 @@ public final class ApkPatcher {
                     manifest.minSdkVersion,
                     originalSignature,
                     index,
-                    total);
-            String injectedDexName = injectLoader(srcZFile, dstZFile, index, total);
+                    total,
+                    audit);
+            audit.logStep(logger, "rewriteManifest", tRewrite);
+
+            long tLoader = System.currentTimeMillis();
+            String injectedDexName = injectLoader(srcZFile, dstZFile, index, total, audit);
+            audit.logStep(logger, "injectLoader", tLoader);
+
             if (!spec.useManager()) {
                 addLoaderPayload(dstZFile);
                 embedModules(dstZFile, index, total);
@@ -252,26 +305,33 @@ public final class ApkPatcher {
             if (spec.manifestOverrides().embeddedBackupPath != null) {
                 addEmbeddedBackup(dstZFile, spec.manifestOverrides().embeddedBackupPath);
             }
-            copyRemainingEntries(srcZFile, dstZFile);
+
+            long tCopy = System.currentTimeMillis();
+            copyRemainingEntries(srcZFile, dstZFile, audit);
+            audit.logStep(logger, "copyRemainingEntries", tCopy);
 
             if (spec.manifestOverrides().useMicroG) {
+                long tMg = System.currentTimeMillis();
                 MicroGPatcher.process(dstZFile, spec.manifestOverrides().microGVendor, logger);
+                audit.logStep(logger, "microGPatcher", tMg);
             }
 
             if (spec.manifestOverrides().appIconPath != null) {
                 replaceAppIcon(srcZFile, dstZFile, spec.manifestOverrides().appIconPath);
             }
 
+            long tLedger = System.currentTimeMillis();
             writePatchLedger(srcZFile, dstZFile, manifest.packageName, manifest.appComponentFactory,
                     originalSignature, injectedDexName);
+            audit.logStep(logger, "writePatchLedger", tLedger);
 
             dstZFile.realign();
 
-            // Everything after this point -- deflation, realignment, v2 signing -- happens as the
-            // zip is closed, and emits nothing for tens of seconds on a large app. A caller showing
-            // progress has to know that this is where the silence is.
             logger.stage(Logger.Stage.WRITING, index, total);
             logger.i("Writing apk...");
+        }
+        if (runVerify) {
+            RepatchVerifier.verifyAndLog(srcApkFile, outputFile, audit, logger);
         }
         logger.stage(Logger.Stage.DONE, index, total);
         logger.i("Done. Output APK: " + outputFile.getAbsolutePath());
@@ -575,12 +635,20 @@ public final class ApkPatcher {
      * patched apk is signed with LSPatch's key, and an app that checks its own signature -- or a
      * replacement reporting the app to Google -- would otherwise notice. Nothing needs it when all are off.
      */
-    private String readOriginalSignature(File srcApkFile, ZFile srcZFile) throws IOException {
+    private String readOriginalSignature(File srcApkFile, ZFile srcZFile, RepatchVerifier.RunAudit audit)
+            throws IOException {
         if (spec.sigBypassLevel() <= Constants.SIGBYPASS_LV_DISABLE
                 && spec.manifestOverrides().gmsReplacementPackage == null
                 && !spec.manifestOverrides().declareFakeSignature
                 && !spec.manifestOverrides().useMicroG) {
             return null;
+        }
+        PatchLedger prevLedger = readPatchLedger(srcZFile);
+        if (prevLedger != null && prevLedger.originalSignature != null && !prevLedger.originalSignature.isEmpty()) {
+            logger.i("Re-patching already-patched APK: preserving original signature from patch_ledger.json");
+            audit.originalSignatureSource = "patch_ledger.json";
+            audit.expectedOriginalSignature = prevLedger.originalSignature;
+            return prevLedger.originalSignature;
         }
         StoredEntry prevCfgEntry = srcZFile.get(CONFIG_ASSET_PATH);
         if (prevCfgEntry != null) {
@@ -588,7 +656,9 @@ public final class ApkPatcher {
                     InputStreamReader reader = new InputStreamReader(cfgIn, StandardCharsets.UTF_8)) {
                 PatchConfig prevCfg = new Gson().fromJson(reader, PatchConfig.class);
                 if (prevCfg != null && prevCfg.originalSignature != null && !prevCfg.originalSignature.isEmpty()) {
-                    logger.i("Re-patching already-patched APK: preserving original signature");
+                    logger.i("Re-patching already-patched APK: preserving original signature from config.json");
+                    audit.originalSignatureSource = "config.json";
+                    audit.expectedOriginalSignature = prevCfg.originalSignature;
                     return prevCfg.originalSignature;
                 }
             } catch (Throwable ignored) {}
@@ -598,6 +668,8 @@ public final class ApkPatcher {
             throw new PatchException("Could not read the original apk's signature");
         }
         logger.d("Original signature\n" + signature);
+        audit.originalSignatureSource = "input APK cert";
+        audit.expectedOriginalSignature = signature;
         return signature;
     }
 
@@ -665,7 +737,8 @@ public final class ApkPatcher {
             int minSdkVersion,
             String originalSignature,
             int index,
-            int total)
+            int total,
+            RepatchVerifier.RunAudit audit)
             throws IOException {
         logger.stage(Logger.Stage.REWRITING, index, total);
         logger.i("Patching apk...");
@@ -685,6 +758,7 @@ public final class ApkPatcher {
                 } catch (Throwable ignored) {}
             }
             sourceManifestBytes = unpatchManifestFile(manifestEntry.open(), packageName, prevOrigFactory, prevLedger);
+            audit.removedMetaDataNodes.addAll(audit.inputMetaDataNodes);
         } else {
             ByteArrayOutputStream raw = new ByteArrayOutputStream();
             try (InputStream in = manifestEntry.open()) {
@@ -693,6 +767,12 @@ public final class ApkPatcher {
                 while ((r = in.read(b)) > 0) raw.write(b, 0, r);
             }
             sourceManifestBytes = raw.toByteArray();
+        }
+        audit.addedMetaDataNodes.add("meta-data[name=lspatch, len=" + metadata.length()
+                + ",sha256=" + RepatchVerifier.sha256Hex(metadata).substring(0, 12) + "...]");
+        if (spec.manifestOverrides().declareFakeSignature && originalSignature != null) {
+            audit.addedMetaDataNodes.add("meta-data[name=fake-signature, len=" + originalSignature.length()
+                    + ",sha256=" + RepatchVerifier.sha256Hex(originalSignature).substring(0, 12) + "...]");
         }
         try (InputStream is = new ByteArrayInputStream(
                 modifyManifestFile(new ByteArrayInputStream(sourceManifestBytes), metadata, packageName, minSdkVersion, originalSignature))) {
@@ -712,7 +792,9 @@ public final class ApkPatcher {
     /**
      * Adds the metaloader dex as the companion dex after the last dex file.
      */
-    private String injectLoader(ZFile srcZFile, ZFile dstZFile, int index, int total) throws IOException {
+    private String injectLoader(
+            ZFile srcZFile, ZFile dstZFile, int index, int total, RepatchVerifier.RunAudit audit)
+            throws IOException {
         logger.stage(Logger.Stage.INJECTING, index, total);
         logger.i("Adding metaloader dex...");
         PatchLedger prevLedger = readPatchLedger(srcZFile);
@@ -722,9 +804,13 @@ public final class ApkPatcher {
             for (StoredEntry entry : srcZFile.entries()) {
                 String name = entry.getCentralDirectoryHeader().getName();
                 if (isDexEntry(name)) {
-                    if ((prevLedger != null && prevLedger.addedDexEntries != null && prevLedger.addedDexEntries.contains(name))
-                            || isMetaloaderDex(entry)) {
-                        logger.i("Found previously injected metaloader dex (" + name + "), skipping");
+                    boolean inLedger = prevLedger != null && prevLedger.addedDexEntries != null
+                            && prevLedger.addedDexEntries.contains(name);
+                    boolean isMeta = isMetaloaderDex(entry);
+                    if (inLedger || isMeta) {
+                        String reason = inLedger ? "recorded in patch_ledger.addedDexEntries" : "matched isMetaloaderDex()";
+                        audit.skippedDexReasons.put(name, reason);
+                        logger.i("Found previously injected metaloader dex (" + name + "), skipping (" + reason + ")");
                         continue;
                     }
                     if (name.equals("classes.dex")) {
@@ -922,19 +1008,25 @@ public final class ApkPatcher {
      * Copies every remaining entry from the source APK directly into the destination APK,
      * preserving compression and alignment without embedding origin.apk.
      */
-    private void copyRemainingEntries(ZFile srcZFile, ZFile dstZFile) throws IOException {
+    private void copyRemainingEntries(ZFile srcZFile, ZFile dstZFile, RepatchVerifier.RunAudit audit)
+            throws IOException {
         logger.d("Merging remaining entries from original apk...");
         List<String> keepAbis = spec.manifestOverrides().keepAbis;
         PatchLedger prevLedgerForCopy = readPatchLedger(srcZFile);
         dstZFile.mergeFrom(srcZFile, name -> {
+            boolean inLedger = prevLedgerForCopy != null && prevLedgerForCopy.addedDexEntries != null
+                    && prevLedgerForCopy.addedDexEntries.contains(name);
+            boolean isOldMetaDex = isDexEntry(name) && isMetaloaderDex(srcZFile.get(name));
+            if (inLedger || isOldMetaDex) {
+                audit.skippedDexReasons.putIfAbsent(name,
+                        inLedger ? "recorded in patch_ledger.addedDexEntries" : "matched isMetaloaderDex()");
+                return true;
+            }
             if (dstZFile.get(name) != null
                     || isSignatureEntry(name)
                     || name.equals(ANDROID_MANIFEST_XML)
                     || name.equals(ORIGINAL_APK_ASSET_PATH)
-                    || name.startsWith("assets/lspatch/")
-                    || (prevLedgerForCopy != null && prevLedgerForCopy.addedDexEntries != null
-                            && prevLedgerForCopy.addedDexEntries.contains(name))
-                    || (isDexEntry(name) && isMetaloaderDex(srcZFile.get(name)))) {
+                    || name.startsWith("assets/lspatch/")) {
                 return true;
             }
             if (!keepAbis.isEmpty() && name.startsWith("lib/")) {

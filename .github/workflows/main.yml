@@ -181,8 +181,18 @@ jobs:
         fi
         python3 .github/scripts/align_so_16k.py --verify "$APK"
 
-    - name: Upload Release artifact
-      uses: actions/upload-artifact@v7
-      with:
-        name: lspatch-release-${{ env.commit }}
-        path: out/release/*
+    - name: Publish raw APK to rolling release (no zip)
+      if: github.event_name != 'pull_request'
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        APK=$(ls out/release/manager-*-release.apk | head -n 1)
+        RAW_NAME="lspatch-${{ env.commit }}-release.apk"
+        cp "$APK" "$RAW_NAME"
+        gh release delete ci-latest --yes --cleanup-tag || true
+        gh release create ci-latest "$RAW_NAME" \
+          --title "CI Build (${{ env.commit }})" \
+          --notes "Direct raw APK download for commit ${{ github.sha }} (no zip wrapper)." \
+          --prerelease \
+          --target "${{ github.sha }}"
+        rm -f "$RAW_NAME"
