@@ -117,7 +117,6 @@ import kotlinx.coroutines.launch
 import org.lsposed.lspatch.config.AppFeaturesStore
 import org.lsposed.lspatch.config.Configs
 import org.lsposed.lspatch.data.repository.PatchRequestStore
-import org.lsposed.lspatch.manager.MemEditBridgeRegistry
 import org.lsposed.lspatch.ui.component.SelfTestDialog
 import org.lsposed.lspatch.share.FeatureConfig
 import org.lsposed.lspatch.ui.component.DetailTopBar

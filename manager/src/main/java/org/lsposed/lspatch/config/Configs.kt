@@ -13,7 +13,6 @@ object Configs {
     private const val PREFS_DETAIL_PATCH_LOGS = "detail_patch_logs"
     private const val PREFS_KEEP_MANAGER_ALIVE = "keep_manager_alive"
     private const val PREFS_ASKED_STAY_ALIVE = "asked_stay_alive"
-    private const val PREFS_GG_AUTO_START = "gg_auto_start"
     private const val PREFS_VERIFIER_ENABLED = "verifier_enabled"
     private const val PREFS_LOGS_ROOT_DIR = "logs_root_dir"
 
@@ -57,12 +56,6 @@ object Configs {
     var askedStayAlive by
         delegateStateOf(lspApp.prefs.getBoolean(PREFS_ASKED_STAY_ALIVE, false)) {
             lspApp.prefs.edit().putBoolean(PREFS_ASKED_STAY_ALIVE, it).apply()
-        }
-
-    /** Whether Manager automatically launches :gg floating overlay when a bridged app attaches. */
-    var ggAutoStart by
-        delegateStateOf(lspApp.prefs.getBoolean(PREFS_GG_AUTO_START, true)) {
-            lspApp.prefs.edit().putBoolean(PREFS_GG_AUTO_START, it).apply()
         }
 
     /** Whether patched apps run the live runtime verifier and save per-app verify.log files. */

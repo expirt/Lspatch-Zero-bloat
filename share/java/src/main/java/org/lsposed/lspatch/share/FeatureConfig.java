@@ -100,8 +100,6 @@ public class FeatureConfig {
     // --- Dynamic Storage Redirection ---
     public Boolean storageRedirectEnabled;
 
-    // --- Dynamic Live Memory Editor (GG Vessel) ---
-    public Boolean liveMemoryEditor;
     public Boolean storageSpoofing;
     public String containerPath;
     public Boolean redirectInternal;
@@ -227,7 +225,6 @@ public class FeatureConfig {
         c.batteryLevel = batteryLevel;
 
         c.storageRedirectEnabled = storageRedirectEnabled;
-        c.liveMemoryEditor = liveMemoryEditor;
         c.storageSpoofing = storageSpoofing;
         c.containerPath = containerPath;
         c.redirectInternal = redirectInternal;
@@ -362,7 +359,6 @@ public class FeatureConfig {
         return !hasAnyAntiDetection()
                 && !hasAnyIdentitySpoof()
                 && !hasAnyStorageOverride()
-                && liveMemoryEditor == null
                 && !requestAllPermissionsOnLaunch
                 && (permissionSpoofModes == null || permissionSpoofModes.isEmpty());
     }

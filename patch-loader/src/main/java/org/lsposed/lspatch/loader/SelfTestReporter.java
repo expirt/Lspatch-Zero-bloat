@@ -46,7 +46,6 @@ public final class SelfTestReporter {
     private static volatile String sFeaturesSource = "none";
     private static volatile boolean sSslUnpinActive = false;
     private static volatile boolean sMicroGActive = false;
-    private static volatile boolean sLmeActive = false;
     private static volatile boolean sStorageRedirectActive = false;
     private static volatile boolean sFontOverrideActive = false;
     private static volatile boolean sPermSpoofActive = false;
@@ -67,7 +66,6 @@ public final class SelfTestReporter {
         switch (stage) {
             case "sslUnpin": sSslUnpinActive = true; break;
             case "microG": sMicroGActive = true; break;
-            case "liveMemoryEditor": sLmeActive = true; break;
             case "storageRedirect": sStorageRedirectActive = true; break;
             case "fontOverride": sFontOverrideActive = true; break;
             case "permSpoof": sPermSpoofActive = true; break;
@@ -478,16 +476,7 @@ public final class SelfTestReporter {
             addCheck(checks, "Security", "SSL Unpinning", STAGE_ERRORS.containsKey("sslUnpin") ? "FAIL" : (sSslUnpinActive ? "PASS" : "FAIL"), STAGE_ERRORS.getOrDefault("sslUnpin", sSslUnpinActive ? "Installed" : "Not installed"), "Active", sSslUnpinActive ? "Active" : "Inactive");
         }
 
-        // 10. Live Memory Editor
-        boolean lmeOn = config.optBoolean("liveMemoryEditor", false);
-        if (features != null && features.liveMemoryEditor != null) lmeOn = features.liveMemoryEditor;
-        if (!lmeOn) {
-            addCheck(checks, "Tools", "Live Memory Editor", "OFF", "Disabled", null, "OFF");
-        } else {
-            addCheck(checks, "Tools", "Live Memory Editor", STAGE_ERRORS.containsKey("liveMemoryEditor") ? "FAIL" : (sLmeActive ? "PASS" : "FAIL"), STAGE_ERRORS.getOrDefault("liveMemoryEditor", sLmeActive ? "Installed" : "Not installed"), "Active", sLmeActive ? "Active" : "Inactive");
-        }
-
-        // 11. Any extra uncaught errors recorded
+        // 10. Any extra uncaught errors recorded
         if (!STAGE_ERRORS.isEmpty()) {
             List<String> keys = new ArrayList<>(STAGE_ERRORS.keySet());
             Collections.sort(keys);

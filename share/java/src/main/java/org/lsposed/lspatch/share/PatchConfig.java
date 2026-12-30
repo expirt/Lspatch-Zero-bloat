@@ -75,7 +75,6 @@ public class PatchConfig {
     public final String newPackageName;
     public final boolean accessibilityDummy;
     public final boolean notificationListenerDummy;
-    public final boolean liveMemoryEditor;
     public final FeatureConfig features;
 
     public PatchConfig(
@@ -557,7 +556,6 @@ public class PatchConfig {
             String[] customRules,
             String newPackageName,
             boolean accessibilityDummy,
-            boolean liveMemoryEditor,
             FeatureConfig features
     ) {
         this(
@@ -568,7 +566,7 @@ public class PatchConfig {
                 redirectExternal, redirectDatabases, redirectPreferences, redirectConstructors,
                 redirectLogging, useMicroG, microGVendor, keepAbis, sslUnpinning,
                 crashDebugger, customRules, newPackageName, accessibilityDummy, false,
-                liveMemoryEditor, features
+                features
         );
     }
 
@@ -603,7 +601,6 @@ public class PatchConfig {
             String newPackageName,
             boolean accessibilityDummy,
             boolean notificationListenerDummy,
-            boolean liveMemoryEditor,
             FeatureConfig features
     ) {
         this.useManager = useManager;
@@ -644,7 +641,6 @@ public class PatchConfig {
         this.newPackageName = newPackageName;
         this.accessibilityDummy = accessibilityDummy;
         this.notificationListenerDummy = notificationListenerDummy;
-        this.liveMemoryEditor = liveMemoryEditor;
         this.features = (features != null && !features.isEmpty()) ? features : null;
         this.lspConfig = LSPConfig.instance;
     }

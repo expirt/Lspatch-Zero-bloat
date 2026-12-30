@@ -53,20 +53,14 @@ class LSPApplication : Application() {
         HiddenApiBypass.addHiddenApiExemptions("")
         lspApp = this
         filesDir.mkdir()
-        val procName = runCatching { Application.getProcessName() }.getOrNull().orEmpty()
-        val isGgProc = procName.endsWith(":gg")
-        if (!isGgProc) {
-            // Restore settings/db/keystore from a cloaked APK before opening prefs or Room.
-            ManagerMigrate.importIfNeeded(this)
-        }
+        // Restore settings/db/keystore from a cloaked APK before opening prefs or Room.
+        ManagerMigrate.importIfNeeded(this)
         tmpApkDir = noBackupFilesDir.resolve("apk").also { it.mkdirs() }
         patchedDir = noBackupFilesDir.resolve("patched").also { it.mkdirs() }
         prefs = lspApp.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        if (!isGgProc) {
-            ShizukuApi.init(this)
-            // Debug builds only -- the release twin of this object does nothing.
-            ShizukuDebugTrigger.register(this)
-        }
+        ShizukuApi.init(this)
+        // Debug builds only -- the release twin of this object does nothing.
+        ShizukuDebugTrigger.register(this)
     }
 
     /**

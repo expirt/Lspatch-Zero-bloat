@@ -412,7 +412,6 @@ fun NewPatchScreen(navigator: Navigator, token: String) {
                         onToggleNotificationListenerDummy = viewModel::setNotificationListenerDummy,
                         onCustomIcon = viewModel::setCustomIconPath,
                         onToggleSpeedProfile = viewModel::setSpeedProfileCompile,
-                        onToggleLiveMemoryEditor = viewModel::setLiveMemoryEditor,
                         onOpenFeatures = {
                             navigator.go(IdentityFeatures(token = token, label = request.label))
                         },
@@ -496,7 +495,6 @@ private fun ConfigureBody(
     onToggleAccessibilityDummy: (Boolean) -> Unit,
     onToggleNotificationListenerDummy: (Boolean) -> Unit,
     onToggleSpeedProfile: (Boolean) -> Unit,
-    onToggleLiveMemoryEditor: (Boolean) -> Unit,
     onCustomIcon: (String?) -> Unit,
     onOpenFeatures: () -> Unit,
     onPickBackupZip: () -> Unit,

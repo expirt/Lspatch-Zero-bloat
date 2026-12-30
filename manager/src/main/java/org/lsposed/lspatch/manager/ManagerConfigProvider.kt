@@ -7,12 +7,9 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
-import android.os.Process
-import androidx.core.os.BundleCompat
 import org.lsposed.lspatch.config.AppFeaturesStore
 import org.lsposed.lspatch.config.AppSelfTestStore
 import org.lsposed.lspatch.config.Configs
-import org.lsposed.lspatch.share.memedit.MemEditTargetInfo
 import java.io.File
 
 /**
@@ -52,22 +49,6 @@ class ManagerConfigProvider : ContentProvider() {
                             }
                         }.getOrElse { Bundle() }
                     }
-                }
-            }
-        } else if (method == "registerMemEditAgent") {
-            val uid = Binder.getCallingUid()
-            val pid = Binder.getCallingPid()
-            extras?.classLoader = MemEditTargetInfo::class.java.classLoader
-            val agentBinder = extras?.getBinder("agent")
-            val info = extras?.let {
-                BundleCompat.getParcelable(it, "info", MemEditTargetInfo::class.java)
-            }
-            val ok = MemEditBridgeRegistry.registerAgent(uid, pid, info, agentBinder)
-            return Bundle().apply { putBoolean("ok", ok) }
-        } else if (method == "getMemEditRegistry") {
-            if (Binder.getCallingUid() == Process.myUid()) {
-                return Bundle().apply {
-                    putBinder("registry", MemEditBridgeRegistry.asBinder())
                 }
             }
         } else if (method == "getVerifierSettings") {

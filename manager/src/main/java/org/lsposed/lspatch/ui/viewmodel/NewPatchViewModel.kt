@@ -150,7 +150,6 @@ class NewPatchViewModel(private val token: String) : ViewModel() {
 
     fun setSslUnpinning(value: Boolean) = mutate { it.copy(sslUnpinning = value) }
     fun setSpeedProfileCompile(value: Boolean) = mutate { it.copy(speedProfileCompile = value) }
-    fun setLiveMemoryEditor(value: Boolean) = mutate { it.copy(liveMemoryEditor = value) }
 
     fun setCrashDebugger(value: Boolean) = mutate { it.copy(crashDebugger = value) }
 

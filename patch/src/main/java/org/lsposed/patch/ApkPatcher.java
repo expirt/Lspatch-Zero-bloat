@@ -266,7 +266,6 @@ public final class ApkPatcher {
                     spec.manifestOverrides().newPackageName,
                     spec.manifestOverrides().accessibilityDummy,
                     spec.manifestOverrides().notificationListenerDummy,
-                    spec.manifestOverrides().liveMemoryEditor,
                     spec.manifestOverrides().features);
             byte[] configBytes = new Gson().toJson(config).getBytes(StandardCharsets.UTF_8);
 
@@ -925,29 +924,6 @@ public final class ApkPatcher {
             } catch (Throwable t) {
                 logger.d("Failed to add " + storageEntryName + ": " + t.getMessage());
             }
-        }
-    }
-
-    private void addMemEditPayload(ZFile dstZFile, boolean includeGgApk) throws IOException {
-        for (String arch : ARCHES) {
-            if (!spec.manifestOverrides().keepAbis.isEmpty()
-                    && !spec.manifestOverrides().keepAbis.contains(arch)) {
-                continue;
-            }
-            String entryName = "assets/lspatch/so/" + arch + "/liblspatch_memedit.so";
-            if (dstZFile.get(entryName) != null) continue;
-            try (InputStream is = getClass().getClassLoader().getResourceAsStream(entryName)) {
-                if (is != null) {
-                    dstZFile.add(entryName, is, false);
-                }
-            } catch (Throwable ignored) {}
-        }
-        if (includeGgApk && dstZFile.get("assets/lspatch/gg.apk") == null) {
-            try (InputStream is = getClass().getClassLoader().getResourceAsStream("assets/lspatch/gg.apk")) {
-                if (is != null) {
-                    dstZFile.add("assets/lspatch/gg.apk", is, true);
-                }
-            } catch (Throwable ignored) {}
         }
     }
 

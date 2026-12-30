@@ -259,8 +259,6 @@ public class LSPApplication {
             }
         }
 
-        // GameGuardian / LiveMemoryEditor feature removed.
-
         // LSPatchDocumentsProvider and DummyAccessibilityService reside in meta-loader (base APK companion dex),
         // so they are already directly resolvable by appClassLoader without any ClassLoader bridging.
 

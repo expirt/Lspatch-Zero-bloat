@@ -67,7 +67,6 @@ object Patcher {
                     .newPackageName(newPackageName)
                     .accessibilityDummy(accessibilityDummy)
                     .notificationListenerDummy(notificationListenerDummy)
-                    .liveMemoryEditor(liveMemoryEditor)
                     .appIconPath(customIconPath)
                     .features(org.lsposed.lspatch.config.AppFeaturesStore.fromJson(featuresJson))
                     .embeddedBackupPath(embeddedBackupPath)

@@ -118,7 +118,6 @@ data class PatchRequest(
     val featuresJson: String? = null,
     val embeddedBackupPath: String? = null,
     val speedProfileCompile: Boolean = false,
-    val liveMemoryEditor: Boolean = false,
     val origin: PatchOrigin = PatchOrigin.New,
 ) {
     val packageName: String get() = target.packageName
