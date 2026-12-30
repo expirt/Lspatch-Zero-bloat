@@ -521,7 +521,6 @@ public class PatchConfig {
                 newPackageName,
                 accessibilityDummy,
                 false,
-                false,
                 null
         );
     }
