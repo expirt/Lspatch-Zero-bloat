@@ -1199,6 +1199,12 @@ private fun CloudBackupScopesDialog(
     onSaved: () -> Unit,
 ) {
         var scopes by remember(pkg) { mutableStateOf<org.lsposed.lspatch.manager.BackupScopes?>(null) }
+        var excludedSubpaths by remember(pkg) {
+            mutableStateOf(org.lsposed.lspatch.manager.GeminiBackupScanner.getExcludedSubpaths(pkg))
+        }
+        val initialSmartList = remember(pkg) {
+            org.lsposed.lspatch.manager.GeminiBackupScanner.getExcludedSubpaths(pkg).toList().sorted()
+        }
         val selectedInt = remember(pkg) {
             mutableSetOf<String>().apply {
                 BackupManager.getSavedInternalDirs(pkg)?.let { addAll(it) }
@@ -1212,10 +1218,16 @@ private fun CloudBackupScopesDialog(
         var selTick by remember { mutableStateOf(0) }
         LaunchedEffect(pkg) {
             val loaded = BackupManager.listBackupScopes(pkg, containerPath, emptyList())
+            val smartExcluded = org.lsposed.lspatch.manager.GeminiBackupScanner.getExcludedSubpaths(pkg)
+            excludedSubpaths = smartExcluded
             scopes = loaded
             if (!BackupManager.hasSavedScopes(pkg)) {
-                selectedInt.addAll(loaded.internalDirs)
-                selectedExt.addAll(loaded.externalTargets.map { it.path })
+                selectedInt.addAll(loaded.internalDirs.filterNot {
+                    org.lsposed.lspatch.manager.GeminiBackupScanner.isExcluded(smartExcluded, "internal/$it")
+                })
+                selectedExt.addAll(loaded.externalTargets.filterNot {
+                    org.lsposed.lspatch.manager.GeminiBackupScanner.isExcluded(smartExcluded, "external/${it.path}")
+                }.map { it.path })
             }
             selTick++
         }
@@ -1234,6 +1246,9 @@ private fun CloudBackupScopesDialog(
                         Text("Internal Data", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         sc.internalDirs.forEach { dir ->
                             val checked = dir in selectedInt
+                            val smartHit = org.lsposed.lspatch.manager.GeminiBackupScanner.isExcluded(
+                                excludedSubpaths, "internal/$dir"
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth().clickable {
                                     if (checked) selectedInt.remove(dir) else selectedInt.add(dir)
@@ -1245,7 +1260,16 @@ private fun CloudBackupScopesDialog(
                                     if (it) selectedInt.add(dir) else selectedInt.remove(dir)
                                     selTick++
                                 })
-                                Text(dir, style = MaterialTheme.typography.bodySmall)
+                                Column {
+                                    Text(dir, style = MaterialTheme.typography.bodySmall)
+                                    if (smartHit) {
+                                        Text(
+                                            "Excluded by Smart Scan",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (sc.externalTargets.isNotEmpty()) {
@@ -1253,6 +1277,9 @@ private fun CloudBackupScopesDialog(
                             Text("External / Container", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             sc.externalTargets.forEach { ext ->
                                 val checked = ext.path in selectedExt
+                                val smartHit = org.lsposed.lspatch.manager.GeminiBackupScanner.isExcluded(
+                                    excludedSubpaths, "external/${ext.path}"
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
                                         if (checked) selectedExt.remove(ext.path) else selectedExt.add(ext.path)
@@ -1264,7 +1291,50 @@ private fun CloudBackupScopesDialog(
                                         if (it) selectedExt.add(ext.path) else selectedExt.remove(ext.path)
                                         selTick++
                                     })
-                                    Text(ext.label, style = MaterialTheme.typography.bodySmall)
+                                    Column {
+                                        Text(ext.label, style = MaterialTheme.typography.bodySmall)
+                                        if (smartHit) {
+                                            Text(
+                                                "Excluded by Smart Scan",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (initialSmartList.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Smart Scan Exclusions (${excludedSubpaths.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                            initialSmartList.forEach { sub ->
+                                val included = sub !in excludedSubpaths
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        excludedSubpaths =
+                                            if (included) excludedSubpaths + sub
+                                            else excludedSubpaths - sub
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = included,
+                                        onCheckedChange = { checked ->
+                                            excludedSubpaths =
+                                                if (checked) excludedSubpaths - sub
+                                                else excludedSubpaths + sub
+                                        },
+                                    )
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (included) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -1276,6 +1346,7 @@ private fun CloudBackupScopesDialog(
                     enabled = scopes != null,
                     onClick = {
                         BackupManager.saveScopes(pkg, selectedInt.toList(), selectedExt.toList())
+                        org.lsposed.lspatch.manager.GeminiBackupScanner.setExcludedSubpaths(pkg, excludedSubpaths)
                         onSaved()
                     },
                 ) { Text("Save") }

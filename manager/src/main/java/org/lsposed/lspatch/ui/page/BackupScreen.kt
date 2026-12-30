@@ -760,10 +760,15 @@ private fun AppBackupsBottomSheet(
         var scopes by remember { mutableStateOf<org.lsposed.lspatch.manager.BackupScopes?>(null) }
         var selectedInternal by remember { mutableStateOf(setOf<String>()) }
         var selectedExternal by remember { mutableStateOf(setOf<String>()) }
+        var excludedSubpaths by remember(pkg) {
+            mutableStateOf(org.lsposed.lspatch.manager.GeminiBackupScanner.getExcludedSubpaths(pkg))
+        }
 
         LaunchedEffect(pkg) {
             val rules: List<String> = config?.customRules?.mapNotNull { it?.toString() } ?: emptyList()
             val loaded = BackupManager.listBackupScopes(pkg, containerPath, rules)
+            val smartExcluded = org.lsposed.lspatch.manager.GeminiBackupScanner.getExcludedSubpaths(pkg)
+            excludedSubpaths = smartExcluded
             scopes = loaded
             val savedInternal = BackupManager.getSavedInternalDirs(pkg)
             val savedExternal = BackupManager.getSavedExternalPaths(pkg)
@@ -773,8 +778,12 @@ private fun AppBackupsBottomSheet(
                 selectedInternal = (savedInternal ?: emptyList()).filter { it in loadedInt }.toSet()
                 selectedExternal = (savedExternal ?: emptyList()).filter { it in loadedExt }.toSet()
             } else {
-                selectedInternal = loaded.internalDirs.toSet()
-                selectedExternal = loaded.externalTargets.map { it.path }.toSet()
+                selectedInternal = loaded.internalDirs.filterNot {
+                    org.lsposed.lspatch.manager.GeminiBackupScanner.isExcluded(smartExcluded, "internal/$it")
+                }.toSet()
+                selectedExternal = loaded.externalTargets.filterNot {
+                    org.lsposed.lspatch.manager.GeminiBackupScanner.isExcluded(smartExcluded, "external/${it.path}")
+                }.map { it.path }.toSet()
             }
         }
 
@@ -811,6 +820,9 @@ private fun AppBackupsBottomSheet(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             s.internalDirs.forEach { dir ->
+                                val smartHit = org.lsposed.lspatch.manager.GeminiBackupScanner.isExcluded(
+                                    excludedSubpaths, "internal/$dir"
+                                )
                                 Row(
                                     modifier =
                                         Modifier.fillMaxWidth().clickable {
@@ -828,7 +840,16 @@ private fun AppBackupsBottomSheet(
                                                 else selectedInternal - dir
                                         },
                                     )
-                                    Text(dir, style = MaterialTheme.typography.bodyMedium)
+                                    Column {
+                                        Text(dir, style = MaterialTheme.typography.bodyMedium)
+                                        if (smartHit) {
+                                            Text(
+                                                "Excluded by Smart Scan",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -839,6 +860,9 @@ private fun AppBackupsBottomSheet(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             s.externalTargets.forEach { target ->
+                                val smartHit = org.lsposed.lspatch.manager.GeminiBackupScanner.isExcluded(
+                                    excludedSubpaths, "external/${target.path}"
+                                )
                                 Row(
                                     modifier =
                                         Modifier.fillMaxWidth().clickable {
@@ -856,7 +880,52 @@ private fun AppBackupsBottomSheet(
                                                 else selectedExternal - target.path
                                         },
                                     )
-                                    Text(target.label, style = MaterialTheme.typography.bodySmall)
+                                    Column {
+                                        Text(target.label, style = MaterialTheme.typography.bodySmall)
+                                        if (smartHit) {
+                                            Text(
+                                                "Excluded by Smart Scan",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val allSmart = remember(pkg) {
+                            org.lsposed.lspatch.manager.GeminiBackupScanner.getExcludedSubpaths(pkg).toList().sorted()
+                        }
+                        if (allSmart.isNotEmpty()) {
+                            Text(
+                                text = "Smart Scan Exclusions (${excludedSubpaths.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                            allSmart.forEach { sub ->
+                                val included = sub !in excludedSubpaths
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        excludedSubpaths =
+                                            if (included) excludedSubpaths + sub
+                                            else excludedSubpaths - sub
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = included,
+                                        onCheckedChange = { checked ->
+                                            excludedSubpaths =
+                                                if (checked) excludedSubpaths - sub
+                                                else excludedSubpaths + sub
+                                        },
+                                    )
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (included) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -870,6 +939,7 @@ private fun AppBackupsBottomSheet(
                     onClick = {
                         showCreateDialog = false
                         BackupManager.saveScopes(pkg, selectedInternal.toList(), selectedExternal.toList())
+                        org.lsposed.lspatch.manager.GeminiBackupScanner.setExcludedSubpaths(pkg, excludedSubpaths)
                         scope.launch {
                             busy = true
                             statusMsg = null
