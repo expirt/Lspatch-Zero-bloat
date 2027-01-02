@@ -48,10 +48,20 @@ public final class AntiDetection {
         "org.lsposed.lspatch.",
         "de.robv.android.xposed.",
         "org.matrix.vector.",
+        "io.github.libxposed.",
         "LSPHooker_",
         "EdHooker_",
+        "LSPAppComponentFactoryStub",
+        "HookBridge",
+        "XposedBridge",
+        "XposedHelpers",
         "Pine",
-        "lsplant"
+        "SandHook",
+        "Dobby",
+        "shadowhook",
+        "lsplant",
+        "riru",
+        "zygisk"
     };
 
     private static final String[] SUSPICIOUS_PATH_FRAGMENTS = new String[] {
@@ -79,6 +89,8 @@ public final class AntiDetection {
             boolean master = fc.antiDetectionEnabled;
             if (master || fc.hideLspatchTraces) {
                 hookStackTraces();
+                hookAllThreadStackTraces();
+                hookClassProbeDefenses();
                 scrubSelfMeta(context, selfPackage);
             }
             if (master || fc.hidePackages) {
@@ -114,6 +126,73 @@ public final class AntiDetection {
             if (fc.sensorNoise) {
                 hookSensorNoise();
             }
+        }
+    }
+
+    private static void hookAllThreadStackTraces() {
+        try {
+            XposedBridge.hookAllMethods(Thread.class, "getAllStackTraces", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object res = param.getResult();
+                    if (!(res instanceof java.util.Map)) return;
+                    @SuppressWarnings("unchecked")
+                    java.util.Map<Thread, StackTraceElement[]> map =
+                            (java.util.Map<Thread, StackTraceElement[]>) res;
+                    for (java.util.Map.Entry<Thread, StackTraceElement[]> entry : map.entrySet()) {
+                        StackTraceElement[] filtered = filterFrames(entry.getValue());
+                        if (filtered != entry.getValue()) {
+                            entry.setValue(filtered);
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.d(TAG, "hookAllThreadStackTraces skipped: " + t.getMessage());
+        }
+    }
+
+    private static final String[] BLOCKED_PROBE_CLASSES = new String[] {
+        "de.robv.android.xposed.XposedBridge",
+        "de.robv.android.xposed.XposedHelpers",
+        "de.robv.android.xposed.XC_MethodHook",
+        "io.github.libxposed.api.XposedInterface",
+        "org.lsposed.lsplant.LSPlant",
+        "org.lsposed.lspatch.share.LSPConfig",
+        "com.elderdrivers.riru.edxp.core.Main",
+        "com.swift.sandhook.SandHook",
+        "top.canyie.pine.Pine"
+    };
+
+    private static void hookClassProbeDefenses() {
+        try {
+            XposedBridge.hookAllMethods(Class.class, "forName", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args == null || param.args.length == 0 || !(param.args[0] instanceof String)) return;
+                    String target = (String) param.args[0];
+                    boolean blocked = false;
+                    for (String b : BLOCKED_PROBE_CLASSES) {
+                        if (b.equals(target)) {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                    if (!blocked) return;
+                    // Never block internal LSPatch/Vector/module class loading
+                    StackTraceElement[] caller = Thread.currentThread().getStackTrace();
+                    for (int i = 2; i < Math.min(caller.length, 10); i++) {
+                        String cn = caller[i].getClassName();
+                        if (cn.startsWith("org.lsposed.") || cn.startsWith("org.matrix.vector.")
+                                || cn.startsWith("de.robv.android.xposed.")) {
+                            return;
+                        }
+                    }
+                    param.setThrowable(new ClassNotFoundException(target));
+                }
+            });
+        } catch (Throwable t) {
+            Log.d(TAG, "hookClassProbeDefenses skipped: " + t.getMessage());
         }
     }
 

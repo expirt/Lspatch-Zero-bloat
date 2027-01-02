@@ -159,6 +159,7 @@ public class LSPApplication {
             }
             try {
                 AntiDetection.install(context, activeFeatures, context.getPackageName());
+                PortalSpoofer.install(activeFeatures);
                 SelfTestReporter.markStageOk("antiDetect", "Installed");
             } catch (Throwable t) {
                 SelfTestReporter.recordError("antiDetect", t);
@@ -258,6 +259,8 @@ public class LSPApplication {
                 Log.e(TAG, "SSLUnpinning failed", t);
             }
         }
+
+        // GameGuardian / LiveMemoryEditor feature removed.
 
         // LSPatchDocumentsProvider and DummyAccessibilityService reside in meta-loader (base APK companion dex),
         // so they are already directly resolvable by appClassLoader without any ClassLoader bridging.

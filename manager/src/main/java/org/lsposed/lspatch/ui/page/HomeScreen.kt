@@ -5,6 +5,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Reorder
 import androidx.compose.foundation.layout.navigationBarsPadding
 import org.lsposed.lspatch.signing.KeyRotationConfig
+import org.lsposed.lspatch.ui.component.CrashVerifyViewerSheet
 import org.lsposed.lspatch.ui.component.KeyRotationSheet
 import org.lsposed.lspatch.ui.component.rememberAppIcons
 import org.matrix.vector.ui.show
@@ -209,6 +210,7 @@ fun HomeScreen(navigator: Navigator) {
     var showAppearance by remember { mutableStateOf(false) }
     var showKeyRotation by remember { mutableStateOf(false) }
     var showLogsDirDialog by remember { mutableStateOf(false) }
+    var showLogsViewer by remember { mutableStateOf(false) }
     var showLanguage by remember { mutableStateOf(false) }
     val ambienceKey by LSPSettings.headerAmbience.collectAsStateWithLifecycle()
     val granted = ShizukuApi.isPermissionGranted
@@ -756,6 +758,15 @@ fun HomeScreen(navigator: Navigator) {
                     },
                     subtitle = "${Configs.logsRootDir}/<pkg>/",
                 )
+                SheetAction(
+                    title = "Logs & crash viewer",
+                    icon = Icons.Rounded.Terminal,
+                    onClick = {
+                        showAppearance = false
+                        showLogsViewer = true
+                    },
+                    subtitle = "Browse verify.log & XCR1 crash reports per app.",
+                )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 ToggleRow(
                     title = stringResource(R.string.appearance_floating_nav),
@@ -813,6 +824,9 @@ fun HomeScreen(navigator: Navigator) {
                 TextButton(onClick = { showLogsDirDialog = false }) { Text("Cancel") }
             },
         )
+    }
+    if (showLogsViewer) {
+        CrashVerifyViewerSheet(onDismiss = { showLogsViewer = false })
     }
     if (showLanguage) {
         LanguageSheet(
