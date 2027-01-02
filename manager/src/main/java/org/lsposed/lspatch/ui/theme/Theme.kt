@@ -10,6 +10,10 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import org.lsposed.lspatch.ui.theme.modlab.ModLabDarkColorScheme
+import org.lsposed.lspatch.ui.theme.modlab.ModLabLightColorScheme
+import org.lsposed.lspatch.ui.theme.modlab.ModLabShapes
+import org.lsposed.lspatch.ui.theme.modlab.ModLabTypography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -51,7 +55,7 @@ fun LSPTheme(
     var colorScheme = when {
         dynamic && dark -> dynamicDarkColorScheme(context)
         dynamic -> dynamicLightColorScheme(context)
-        seed == LSPATCH_SEED -> if (dark) IcewaterDarkColorScheme else IcewaterLightColorScheme
+        seed == LSPATCH_SEED -> if (dark) ModLabDarkColorScheme else ModLabLightColorScheme
         else -> remember(seed, dark) { SeedScheme.of(seed, dark) }
     }
     if (dark && amoled) colorScheme = colorScheme.toAmoled()
@@ -80,8 +84,8 @@ fun LSPTheme(
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         motionScheme = MotionScheme.expressive(),
-        shapes = icewaterShapes,
-        typography = Typography,
+        shapes = ModLabShapes,
+        typography = ModLabTypography,
         content = content
     )
 }
